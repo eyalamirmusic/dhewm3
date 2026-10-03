@@ -143,7 +143,16 @@ arena is an upload heap there now, mapped once and written by memcpy, at 303 of
 the 16.7 ms cap** — `r_mode` sizes the render target rather than being ignored,
 fitted into a window eacp cannot resize (gap 8), and GPU-resident static
 geometry was built, measured, found not to pay on this driver, and left behind
-`r_useResidentGeometry 0` with the reason written down.**
+`r_useResidentGeometry 0` with the reason written down. Step 13 moves the game's
+keyboard and mouse onto eacp's new `GameInput`: in game, presses, releases, the
+buttons and mouse look come from GCKeyboard and GCMouse through it, so **Shift,
+Ctrl and Alt are keys with a side** and gap 9 stops applying there; text, key
+repeat, the menu pointer, the wheel and everything outside the game stay on the
+view's callbacks, and one rule — a press from the mode's feed, a release only
+from the feed that pressed — keeps a key from arriving twice. Built against eacp
+`main` with no other change, the gate is **297 of 297** before and after, and
+the input was driven live through the HID event tap, which GCKeyboard does
+hear.**
 
 Reference implementation for almost everything on the platform side:
 `~/Code/PureDOOM/examples/EACP` — a complete engine hosted on eacp, with its own
@@ -482,7 +491,11 @@ began, from reading the pk4 rather than from running anything — and 23 is one 
 the ones walking real content turned up. Closing them is also what turned up 29,
 by making the format switches exhaustive.
 
-Numbers are never reused, so a hole is an entry that closed. **30 is the next
+**30 and 31 are step 13's**, and they are the first two raised against eacp's
+`GameInput` rather than against the view: one is a question it answers only as
+a display string, the other a device it does not report.
+
+Numbers are never reused, so a hole is an entry that closed. **32 is the next
 free number.**
 
 ### Needed, not blocking
@@ -671,6 +684,15 @@ free number.**
    `ModifierKeys` also does not say which side was pressed, so K_SHIFT and
    K_RIGHT_SHIFT (and the Ctrl and Alt pairs) cannot be told apart. The stock
    config binds the left names, so both keys act as the left one.
+
+   **Not in game any more, since step 13.** eacp's `GameInput` reads GCKeyboard,
+   which reports the modifiers as HID keys with their side, and `KeyCode` grew
+   `Shift`/`RightShift`, `Control`/`RightControl`, `Option`/`RightOption` and
+   `Command`/`RightCommand` for them; in game they reach the engine as K_SHIFT,
+   K_RIGHT_SHIFT and the rest, and the diff presses nothing. It still stands for
+   the view's callbacks — on macOS they still deliver no modifier keys, which
+   eacp's own comment on those constants says — so the console, the menus and a
+   `GameInput` that has not yet heard from GameController go on using the diff.
 10. **Gamepad** — dhewm3 had full SDL gamepad support in `events.cpp`, and step
     5 deleted that file with the rest of the SDL host, so this gap is now the
     whole of the feature rather than an alternative to it. What survives on the
@@ -710,6 +732,12 @@ free number.**
     `Left`, `Right`, `Middle`, `Other`, and every extra button reports `Other`,
     so there is nothing to tell them apart by. Doom 3 binds eight
     (`K_MOUSE1`..`K_MOUSE8`); this build binds three.
+
+    Four in game, since step 13: `GameInput`'s GCMouse backend reports the
+    mouse's *first* auxiliary button as `Other`, which is a fourth button with a
+    name, and it is bound as K_MOUSE4. Where `GameInput` is on the window's
+    events instead, its `Other` is every extra button again and they all press
+    K_MOUSE4. The rest of the gap stands: `GameInputFrame::buttonCount` is 4.
 
 16. **`Keyboard::keyCodeToCharacter` folds in live modifier state on Windows and
     not on macOS.** Found by writing the key table (§6, step 3), which resolves
@@ -1209,6 +1237,41 @@ free number.**
     `toDXGIFormat` cases for them, and it is worth an hour the day something
     wants an R8 target — a stencil-shadow accumulation buffer or a downsampled
     luminance chain would be the first.
+
+30. **`GameInput` will not say whether GameController owns the keys, except as a
+    display string.** `backendOwnsKeys()` and `backendOwnsMouse()` exist and are
+    private (`Lib/eacp/Graphics/Input/GameInput.h`); the only public answer is
+    `backendName()`, four strings meant for a log line. Step 13 needs the
+    keyboard half: whether Shift will arrive as a key from `GameInput` or has to
+    be diffed from `ModifierKeys` (gap 9) depends on it, and on macOS the answer
+    changes at runtime — `GameInput` starts on the window's events and moves to
+    GameController at the first key GameController delivers. So
+    `sys/eacp/Input.cpp` compares `backendName()` against
+    `"GameController"` and `"GameController keys, window mouse"`, which works
+    and breaks silently the day a string is reworded. The fix is to make the two
+    queries public, as they are:
+
+    ```cpp
+    public:
+        // Whether keys, and mouse, are arriving through the platform's game
+        // input API right now rather than through the window's own events.
+        bool backendOwnsKeys() const;
+        bool backendOwnsMouse() const;
+    ```
+
+    — moved out of the `private:` block, nothing else. Not blocking: the string
+    compare is in one function, `gameInputDeliversKeys`, beside a pointer here.
+
+31. **`GameInput` has no wheel.** `InputEventType` is keys, buttons and
+    `MouseMove`; GCMouse has a `scroll` dpad and the window feed has
+    `MouseEvent::delta` on wheel events, and neither reaches the queue. Doom 3
+    binds the wheel as two keys — K_MWHEELUP and K_MWHEELDOWN, the stock config's
+    weapon cycling — so step 13 leaves the wheel on the view's callback in every
+    mode, which works, and means a wheel notch is ordered against the view's
+    feed rather than against the presses beside it. A `MouseScroll` event type
+    carrying a delta and a precise/line flag, fed from `scroll`'s
+    `valueChangedHandler` and from wheel events in the fallback, is what closes
+    it.
 
 ### Checked, and *not* gaps
 
@@ -4852,6 +4915,112 @@ Windows: it waits for `demos/reference.demo` to *exist*, and here the file
 exists the moment `recordDemo` starts, so it kills the engine after ~16 frames
 — waiting for the process to exit is the fix, not yet made.
 
+#### Step 13 — the keyboard and mouse on `GameInput` — **done**
+
+eacp `8b511bec` ("GameInput, a game-style input API with a GameController
+backend") added a second way to read a keyboard and a mouse beside the view's
+callbacks: a `GameInput` on a window, polled once a frame with `snapshot()`,
+fed on Apple by GCKeyboard and GCMouse on a high-priority queue of their own and
+everywhere else — and on Apple until GameController delivers something — by the
+window's own key and mouse events through a new `WindowInputTap`. Its header
+says what it is for and what it is not: game state, "beside the View key/mouse
+callbacks (which stay what UI and text entry use)". This step takes it at its
+word.
+
+**What moved, and what stayed.** Doom 3 reads input two ways — SE_KEY edges for
+the bindings and the GUIs, and polled key and mouse events for `idUsercmdGen` —
+and both come out of the same producers here, so the question was only which
+producer feeds which event in which state:
+
+- **In game** — `handleMouseGrab`'s "in game" branch, with no ImGui window open —
+  key presses and releases, the mouse buttons and relative mouse motion come from
+  `GameInput`. The modifiers arrive as keys with a side (gap 9), GCMouse's first
+  auxiliary button is K_MOUSE4 (gap 15), and the mouse is GCMouse's own
+  unaccelerated delta where it has one, the very `rawDelta` the view used to
+  read where it does not.
+- **Everywhere else** — the console, a menu, an ImGui window open even unfocused
+  — every key and button is the view's, as it was. The reason is the console:
+  the characters of a line and the Enter after it are SE_CHAR and SE_KEY, and
+  they have to arrive in the order they were typed. Only the view's feed carries
+  both, so only it can order them. The same is true of a click and the
+  SE_MOUSE_ABS that says where it landed, and of the settings menu's first
+  refusal, which is asked in the view's callbacks.
+- **Always the view's**: SE_CHAR, key auto-repeat (`GameInput` drops repeats by
+  design; the console's backspace and arrows need them), the absolute pointer,
+  the wheel (gap 31), and `mouseExited`.
+
+**Double delivery.** A key pressed in game reaches both feeds — the view sees it
+too, `WindowInputTap` notwithstanding — so the rule is per key rather than per
+feed: *a press is taken only from the feed the current mode belongs to, and a
+release only from the feed that delivered that key's press.* `keyOwners[]`
+beside `buttonStates[]` records which. Each feed reports both halves of every
+key in its own order, so pairing a release with its own feed's press keeps the
+pair together; taking whichever release arrived first would let the view's
+release, which lags GameController's by up to a frame, land on GameController's
+*next* press of the same key. It also handles a key held across a mode change
+with no extra code: W held while Esc opens the menu is released by
+`GameInput` in the menu, Enter held as the menu closes is released by the view
+in game, and neither is pressed a second time. `GameInput`'s own fallback is
+deduplicated inside eacp (`windowKeyEvent` ignores the window while
+GameController owns the keys), so this rule only ever has two feeds to choose
+between.
+
+**Where it is drained.** `Sys_GenerateEvents`, after `handleMouseGrab` has decided
+the frame's mode: that is the engine's "pump all the events" at the head of
+`idCommonLocal::Frame` and of `GUIFrame`, and it is on the main thread, which
+`snapshot()` requires. The events go in as `GameInputFrame::events()` in arrival
+order rather than as `isDown()` state, because a key pressed and released between
+two frames is an edge pair the engine has to see in order or the tap is lost; the
+frame keeps both. Movement the ring could not hold is in `mouseDelta()` and in no
+event, so the remainder is added after the events. The first drain is thrown
+away — it holds whatever was pressed during the demo download and the boot,
+which the view's feed drops too. The view's queue still needs no lock: it is
+filled by callbacks between frames and drained inside one, and `GameInput`'s
+ring is its own and lock-free.
+
+**The modifiers.** `syncModifiers` stays, because the view's callbacks still
+deliver no modifier keys on macOS. It now presses only out of game, or in game
+while `GameInput` is still on the window's events — which is the one place this
+step needed to know which backend `GameInput` is on, and could only find out
+from `backendName()` (gap 30). A modifier `GameInput` already pressed is not
+pressed again by the diff, and a release from the diff is taken only for one the
+diff pressed. K_SHIFT and K_RIGHT_SHIFT are now told apart in game, as the SDL
+build did; the stock config binds the left names.
+
+**Focus and the grab** are unchanged: the window's activation callback still
+releases everything held, and `GameInput` releases its own on the same
+notification — those releases find nothing held when they are drained.
+`GLimp_GrabInput` still locks the mouse through the window; GCMouse reports
+motion whether or not it is locked.
+
+**What it prints.** `GameInput: keyboard and mouse from <backend>` once at boot and
+again whenever the backend changes, so the moment GameController takes over is in
+the log; and `in_debugInput 1` traces every key and button the engine is given,
+with the feed it came from, plus `GameInput`'s motion once a frame.
+
+**Build, gate and tests.** dhewm3 at `71a92bb` builds against eacp `main` at
+`8b511bec` (`/Users/eyalamir/Code/eacp-2`) with no change at all — no API drift
+from the `jp/android` checkout the other trees use — and gates **297 of 297
+identical** against `step10-fix` before the change (`gameinput-pre`) and after it
+(`gameinput-final`). The gate replays a demo and reads no input, so that number
+says nothing broke elsewhere and nothing about input. eacp's `GraphicsTests` at
+`8b511bec` are **244 of 244**, `GameInputTests.cpp` among them.
+
+**Live.** Input was driven by CGEvents posted at the HID event tap, which turns
+out to reach GCKeyboard: on the first key the log moved from `Window events` to
+`GameController keys, window mouse`. In game, an `x` tap arrived as a down and an
+up from `GameInput` in one frame and fired its bind; Shift arrived from
+`GameInput` as K_SHIFT and fired `bind SHIFT`; a left click arrived as MOUSE1;
+motion arrived as `GameInput` deltas. The console key opened the console from
+`GameInput`, `echo typed` was typed through the view's feed and executed, and
+the console key closed it again — its press from the view in the console, its
+release from the view in game. W held while Finder was brought to the front was
+released once, on focus loss, and keys worked again after refocusing. **What was
+not reached is GCMouse**: synthetic mouse events never made it own the mouse, so
+every mouse event here came through `GameInput`'s window fallback, and the
+GCMouse half — its delta scale against `rawDelta`'s, its fourth button, and the
+backend name turning to `GameController` — wants a hand on a real mouse.
+
 ### Shader inventory for Phase 2
 
 Roughly 10–15 EDSL programs, each in the sampling variants §4.3 sizes — 8 worst case
@@ -5359,6 +5528,16 @@ are set by hand. Whether a 2004 trade of load time for uncompressed art still
 holds on a machine where the compressed load is 1.7 s and the picture moves
 1.04 of 255 is the user's call about a default, not a port step, and it is
 written here so that it is made rather than inherited.
+
+~~**The keyboard and mouse on eacp's `GameInput`.**~~ — **done**, step 13 in
+§6. Never on this list either: eacp grew the API and the port moved onto it. In
+game the presses, the buttons and the mouse look are `GameInput`'s, so the
+modifiers are keys with a side and gap 9 stops applying there; text, repeat, the
+menu pointer and the wheel stay on the view, and a release is only ever taken
+from the feed that delivered its press. 297 of 297 before and after. Left for a
+hand on a real mouse: GCMouse taking the mouse over, which no synthetic event
+could make it do, and how its delta compares with `rawDelta`'s under the same
+`sensitivity`. Gaps 30 and 31 are what it found.
 
 **Why 4e.8 went before step 5 rather than after it, in one number.** At the
 tour's second camera stop the two builds disagreed by 0.458 of 255, and the heat

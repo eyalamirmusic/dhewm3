@@ -5,8 +5,10 @@ dhewm 3 on eacp - the event queue and the input layer.
 
 sys/events.cpp was 1928 lines of SDL, and step 5 deleted it. This is what
 replaced it: the same queue, the same Sys_* surface, and the same rules for
-turning a physical key into one of Doom 3's keyNum_t - with eacp's callbacks as
-the producers instead of SDL_PollEvent.
+turning a physical key into one of Doom 3's keyNum_t - with eacp as the producer
+instead of SDL_PollEvent: the view's callbacks, and in game eacp's GameInput.
+Input.h says which feed carries what, and the one rule that keeps the two from
+delivering a key twice.
 
 The queue is here rather than in the view because that is where it already was:
 sys/events.cpp:909 pushed console lines into SDL's own event queue as
@@ -21,6 +23,7 @@ arrive as callbacks and want the same treatment.
 #include "ImGuiBackend.h"
 #include "View.h"
 
+#include <eacp/Graphics/Input/GameInput.h>
 #include <eacp/Graphics/Window/Window.h>
 
 #include <string>
@@ -89,6 +92,15 @@ static idCVar in_nograb("in_nograb",
                         CVAR_SYSTEM | CVAR_NOCHEAT,
                         "prevents input grabbing");
 
+// What reaches the engine and through which feed (Input.h): every key and
+// button press and release, and GameInput's mouse movement once a frame. The
+// way to see on a given machine that GameInput is the one delivering - its
+// backend name is printed whenever it changes, debug or not.
+static idCVar in_debugInput("in_debugInput",
+                            "0",
+                            CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT,
+                            "print each key and mouse button event and the feed it came from");
+
 // The settings menu's, not the input layer's: the menu names the pad's start
 // button and offers the layout as an option. It stays here because this is
 // where the pad will be if it is ever built (plan.md §5, gap 10).
@@ -137,14 +149,31 @@ struct MousePoll
 idList<KeyPoll> keyPolls;
 idList<MousePoll> mousePolls;
 
-// Which keys this layer believes are held. Only used to release them when the
+// Which keys this layer believes are held. Used to release them when the
 // window loses focus - macOS delivers key-up to the key window alone, so
-// without this a Cmd-Tab with W down leaves the player walking forever.
+// without this a Cmd-Tab with W down leaves the player walking forever - and,
+// with keyOwners, to decide which feed a press or a release is taken from.
 bool buttonStates[K_LAST_KEY] = {};
+
+// The two producers (Input.h): the view's callbacks, and GameInput.
+enum class Feed : unsigned char
+{
+    view,
+    gameInput
+};
+
+// Which feed delivered the press of each held key, and so the only feed whose
+// release of it counts. Meaningful only where buttonStates is set.
+Feed keyOwners[K_LAST_KEY] = {};
 
 // Set by handleMouseGrab, read when a motion event arrives: in game the engine
 // wants relative movement, in a menu it wants a position.
 bool inRelativeMouseMode = false;
+
+// Set by handleMouseGrab once a frame: whether the player is in game, with no
+// menu, console or ImGui window up - which is when presses, buttons and mouse
+// look are GameInput's rather than the view's.
+bool inGameInputMode = false;
 
 // Set from the window's activation callback.
 bool inHasFocus = true;
@@ -168,6 +197,92 @@ void pushKeyEvent(int key, bool down)
         buttonStates[key] = down;
 
     keyPolls.Append(KeyPoll {key, down});
+}
+
+const char* feedName(Feed feed)
+{
+    return feed == Feed::gameInput ? "GameInput" : "view";
+}
+
+void debugKey(int key, bool down, Feed feed, const char* note)
+{
+    if (in_debugInput.GetBool())
+        common->Printf("in_debugInput: %s %s from %s%s\n",
+                       idKeyInput::KeyNumToString(key, false),
+                       down ? "down" : "up",
+                       feedName(feed),
+                       note);
+}
+
+// Whether a press from this feed is the engine's in the current mode.
+bool feedTakesPresses(Feed feed)
+{
+    return (feed == Feed::gameInput) == inGameInputMode;
+}
+
+// A press, once: a key the engine already holds is not pressed again, whichever
+// feed it came from - except the view's auto-repeat of a key the view itself
+// pressed, which the console's edit line needs (holding backspace or an arrow
+// has to keep acting) and which GameInput never reports.
+void pressKey(int key, Feed feed)
+{
+    if (key <= 0 || key >= K_LAST_KEY)
+        return;
+
+    if (buttonStates[key])
+    {
+        if (feed == Feed::view && keyOwners[key] == Feed::view)
+        {
+            debugKey(key, true, feed, " (repeat)");
+            pushKeyEvent(key, true);
+        }
+
+        return;
+    }
+
+    debugKey(key, true, feed, "");
+    keyOwners[key] = feed;
+    pushKeyEvent(key, true);
+}
+
+// A release, taken only from the feed that delivered the press. Each feed sees
+// both halves of every key it reports, in its own order, so pairing them per
+// feed is what keeps a press and its release together - where taking whichever
+// release came first could let one feed's lagging release land on the other
+// feed's second press.
+void releaseKey(int key, Feed feed)
+{
+    if (key <= 0 || key >= K_LAST_KEY)
+        return;
+
+    if (!buttonStates[key] || keyOwners[key] != feed)
+        return;
+
+    debugKey(key, false, feed, "");
+    pushKeyEvent(key, false);
+}
+
+// A mouse button is a key to idEventLoop and an action to idUsercmdGen, so it
+// is queued as one and polled as the other, under the same ownership rule.
+void mouseButtonChanged(int key, int action, bool down, Feed feed)
+{
+    if (down ? (buttonStates[key] || !feedTakesPresses(feed))
+             : (!buttonStates[key] || keyOwners[key] != feed))
+        return;
+
+    debugKey(key, down, feed, "");
+
+    auto event = sysEvent_t {};
+
+    event.evType = SE_KEY;
+    event.evValue = key;
+    event.evValue2 = down ? 1 : 0;
+
+    pushEvent(event);
+
+    buttonStates[key] = down;
+    keyOwners[key] = feed;
+    mousePolls.Append(MousePoll {action, down ? 1 : 0});
 }
 
 void pushCharEvent(int character)
@@ -392,6 +507,19 @@ int keynumFor(std::uint16_t keyCode)
         case KeyCode::ForwardDelete: return K_DEL;
         case KeyCode::CapsLock: return K_CAPSLOCK;
 
+        // The modifiers as keys, left and right apart, the way sys/events.cpp
+        // named SDL's. Only GameInput delivers these on macOS - GCKeyboard
+        // reports them as HID keys - and the view's callbacks never do, which
+        // is what syncModifiers is for (plan.md §5, gap 9).
+        case KeyCode::Shift: return K_SHIFT;
+        case KeyCode::RightShift: return K_RIGHT_SHIFT;
+        case KeyCode::Control: return K_CTRL;
+        case KeyCode::RightControl: return K_RIGHT_CTRL;
+        case KeyCode::Option: return K_ALT;
+        case KeyCode::RightOption: return K_RIGHT_ALT;
+        case KeyCode::Command: return K_LWIN;
+        case KeyCode::RightCommand: return K_RWIN;
+
         case KeyCode::UpArrow: return K_UPARROW;
         case KeyCode::DownArrow: return K_DOWNARROW;
         case KeyCode::LeftArrow: return K_LEFTARROW;
@@ -609,6 +737,7 @@ namespace Input
 namespace
 {
 View* activeView = nullptr;
+eacp::Graphics::GameInput* gameInput = nullptr;
 
 // What is left of a movement too small to be a whole pixel. Kept rather than
 // dropped because a slow, deliberate turn is made of exactly those: the
@@ -631,6 +760,51 @@ bool engineWantsInput()
 {
     return common != nullptr && common->IsInitialized();
 }
+
+// Whether GameInput is reading the keyboard through GameController rather than
+// through the window's own events. Only then are the modifiers keys on macOS;
+// otherwise GameInput sees what the view sees, which has no modifier keys, and
+// syncModifiers has to press them in game too.
+//
+// Read off backendName() because GameInput keeps the question itself private
+// (plan.md §5, gap 30).
+bool gameInputDeliversKeys()
+{
+    if (gameInput == nullptr)
+        return false;
+
+    const auto name = gameInput->backendName();
+
+    return name == "GameController" || name == "GameController keys, window mouse";
+}
+
+// Relative movement, from either feed, into the engine's integers.
+void relativeMotion(float x, float y)
+{
+    // Kept rather than dropped, for the reason the remainders above say.
+    mouseRemainderX += x;
+    mouseRemainderY += y;
+
+    auto dx = (int) mouseRemainderX;
+    auto dy = (int) mouseRemainderY;
+
+    mouseRemainderX -= (float) dx;
+    mouseRemainderY -= (float) dy;
+
+    if (dx == 0 && dy == 0)
+        return;
+
+    auto sysEvent = sysEvent_t {};
+
+    sysEvent.evType = SE_MOUSE;
+    sysEvent.evValue = dx;
+    sysEvent.evValue2 = dy;
+
+    pushEvent(sysEvent);
+
+    mousePolls.Append(MousePoll {M_DELTAX, dx});
+    mousePolls.Append(MousePoll {M_DELTAY, dy});
+}
 } // namespace
 
 void setView(View* view)
@@ -641,6 +815,16 @@ void setView(View* view)
 View* getView()
 {
     return activeView;
+}
+
+void setGameInput(eacp::Graphics::GameInput* input)
+{
+    gameInput = input;
+}
+
+eacp::Graphics::GameInput* getGameInput()
+{
+    return gameInput;
 }
 
 /*
@@ -660,6 +844,12 @@ void keyEvent(const KeyEvent& event, bool down)
 {
     if (!engineWantsInput())
         return;
+
+    if (in_debugInput.GetBool())
+        common->Printf("in_debugInput: view key 0x%x %s%s\n",
+                       (int) event.keyCode,
+                       down ? "down" : "up",
+                       inGameInputMode ? " (in game: the key is GameInput's)" : "");
 
     if (ImGuiBackend::keyEvent(event, down))
         return;
@@ -683,7 +873,14 @@ void keyEvent(const KeyEvent& event, bool down)
         return;
     }
 
-    pushKeyEvent(key, down);
+    // In game the key itself is GameInput's, and only the text below is this
+    // feed's. pressKey still passes the view's auto-repeat of a key the view
+    // pressed, whatever the mode: a backspace held while the console closes
+    // keeps repeating into nothing, as it did before.
+    if (!down)
+        releaseKey(key, Feed::view);
+    else if (feedTakesPresses(Feed::view) || buttonStates[key])
+        pressKey(key, Feed::view);
 
     if (!down)
         return;
@@ -760,20 +957,14 @@ void mouseButton(const MouseEvent& event, bool down)
         default:
             // Doom 3 binds up to eight mouse buttons and eacp reports every one
             // past the third as an undifferentiated `Other`, so there is
-            // nothing to bind them to (plan.md §5, gap 15).
+            // nothing to bind them to (plan.md §5, gap 15). GameInput's
+            // GCMouse feed does name the fourth; see drainGameInput.
             return;
     }
 
-    auto sysEvent = sysEvent_t {};
-
-    sysEvent.evType = SE_KEY;
-    sysEvent.evValue = key;
-    sysEvent.evValue2 = down ? 1 : 0;
-
-    pushEvent(sysEvent);
-
-    buttonStates[key] = down;
-    mousePolls.Append(MousePoll {action, down ? 1 : 0});
+    // In game a press is GameInput's; out of it, this feed's - and only this
+    // feed can order a click after the SE_MOUSE_ABS that says where it landed.
+    mouseButtonChanged(key, action, down, Feed::view);
 }
 
 void mouseMotion(const MouseEvent& event)
@@ -782,6 +973,11 @@ void mouseMotion(const MouseEvent& event)
         return;
 
     if (ImGuiBackend::mouseMotion(event))
+        return;
+
+    // Mouse look in game is GameInput's: GCMouse's own deltas where it has a
+    // mouse, and the very rawDelta below where it does not.
+    if (inGameInputMode)
         return;
 
     if (!inRelativeMouseMode)
@@ -817,28 +1013,10 @@ void mouseMotion(const MouseEvent& event)
     // This does mean the mouse feels different from the SDL build, which takes
     // whatever relative motion SDL hands it - accelerated, on macOS. It is a
     // deliberate difference, and the only one in this file.
-    mouseRemainderX += event.rawDelta.x;
-    mouseRemainderY += event.rawDelta.y;
-
-    auto dx = (int) mouseRemainderX;
-    auto dy = (int) mouseRemainderY;
-
-    mouseRemainderX -= (float) dx;
-    mouseRemainderY -= (float) dy;
-
-    if (dx == 0 && dy == 0)
-        return;
-
-    auto sysEvent = sysEvent_t {};
-
-    sysEvent.evType = SE_MOUSE;
-    sysEvent.evValue = dx;
-    sysEvent.evValue2 = dy;
-
-    pushEvent(sysEvent);
-
-    mousePolls.Append(MousePoll {M_DELTAX, dx});
-    mousePolls.Append(MousePoll {M_DELTAY, dy});
+    //
+    // Reached now only with an ImGui window open but unfocused in game, which
+    // is relative mode without being GameInput's.
+    relativeMotion(event.rawDelta.x, event.rawDelta.y);
 }
 
 void mouseWheel(const MouseEvent& event)
@@ -917,20 +1095,36 @@ void syncModifiers(const ModifierKeys& current)
 
     const auto menuTakesKeys = ImGuiBackend::capturesKeyboard();
 
+    // Out of game these are the only modifier keys there are. In game they are
+    // GameInput's whenever it reads GCKeyboard, which reports them as keys with
+    // a side; only where it is falling back on the window's events - which
+    // carry no modifier keys on macOS - does this still press them.
+    const auto takesPresses = feedTakesPresses(Feed::view) || !gameInputDeliversKeys();
+
     for (const auto& change: changes)
     {
         if (change.held == change.wasHeld)
             continue;
+
+        if (!change.held)
+        {
+            releaseKey(change.key, Feed::view);
+            continue;
+        }
 
         // The same rule the four producers follow: a press the menu is taking
         // is not the game's, and a release always is - so Ctrl held before the
         // menu got focus is let go of rather than firing the weapon for the
         // rest of the run. It matters here more than it looks: the stock config
         // binds Shift and Ctrl to _speed and _attack.
-        if (change.held && menuTakesKeys)
+        if (menuTakesKeys || !takesPresses)
             continue;
 
-        pushKeyEvent(change.key, change.held);
+        // pressKey ignores a modifier GameInput already pressed - and, unlike
+        // a key event, a state change is never a repeat, so it must not
+        // re-press one this feed holds either.
+        if (!buttonStates[change.key])
+            pressKey(change.key, Feed::view);
     }
 
     // One key each for Shift, Ctrl and Alt, where the SDL build tells the left
@@ -954,10 +1148,17 @@ void setFocus(bool hasFocus)
     // Release everything. macOS delivers key-up to the key window alone, so a
     // key held across a Cmd-Tab is never released by the platform and the
     // player keeps walking. The modifiers go with them: they are polled from
-    // the window, which stops being asked while it is not key.
+    // the window, which stops being asked while it is not key. GameInput
+    // releases its own on the same notification, and those releases find
+    // nothing held when they are drained.
     for (auto key = 0; key < K_LAST_KEY; ++key)
+    {
         if (buttonStates[key])
+        {
+            debugKey(key, false, keyOwners[key], " (focus lost)");
             pushKeyEvent(key, false);
+        }
+    }
 
     heldModifiers = ModifierKeys {};
     mouseRemainderX = mouseRemainderY = wheelRemainder = 0.0f;
@@ -1051,6 +1252,13 @@ static void handleMouseGrab()
 
         inRelativeMouseMode = relativeMouse;
 
+        // The game's feed is GameInput only while nothing but the world is on
+        // screen. An ImGui window that is open but unfocused leaves the player
+        // looking around, and still wants the view's events: a click on it is
+        // the menu's to take, and only the view's feed passes through
+        // ImGuiBackend first.
+        inGameInputMode = relativeMouse && D3::ImGuiHooks::GetOpenWindowsMask() == 0;
+
         // With in_nograb set, inRelativeMouseMode and relativeMouse disagree on
         // purpose: don't lock the mouse, but still feed the game relative
         // events.
@@ -1060,6 +1268,7 @@ static void handleMouseGrab()
     else
     {
         inRelativeMouseMode = false;
+        inGameInputMode = false;
         enableTextInput = imguiHasFocus;
     }
 
@@ -1128,6 +1337,129 @@ void Sys_ClearEvents()
     memset(buttonStates, 0, sizeof(buttonStates));
 }
 
+/*
+    GameInput's events, into the queue.
+
+    Once a frame, from Sys_GenerateEvents - the engine's own "pump all the
+    events" at the head of idCommonLocal::Frame, and on the main thread, which
+    is the one GameInput::snapshot() has to be called from. After
+    handleMouseGrab, so the frame's events are judged by the mode the frame is
+    in.
+
+    The frame's *events* rather than its state, and in the order they arrived:
+    idUsercmdGen and the bindings both read SE_KEY edges, so a key pressed and
+    released between two frames has to reach the engine as a down and an up,
+    one after the other, or the tap is lost - isDown() alone would never show
+    it. GameInputFrame keeps both edges of such a tap in events().
+*/
+static void drainGameInput()
+{
+    using eacp::Graphics::InputEventType;
+    using eacp::Graphics::MouseButton;
+
+    static auto* input = (eacp::Graphics::GameInput*) nullptr;
+    static auto drained = false;
+    static std::string reportedBackend;
+
+    // A different GameInput is a new one - nothing it queued is old news.
+    if (input != dhewm3::Input::getGameInput())
+    {
+        input = dhewm3::Input::getGameInput();
+        drained = false;
+        reportedBackend.clear();
+    }
+
+    if (input == nullptr)
+        return;
+
+    const auto& frame = input->snapshot();
+
+    // Which feed GameInput is on, said once and again whenever it changes. On
+    // macOS it starts on the window's events and moves onto GameController at
+    // the first key, and the first mouse movement, GameController delivers -
+    // so this is also the one place a user can see that it did.
+    const auto backend = input->backendName();
+
+    if (reportedBackend != backend)
+    {
+        reportedBackend.assign(backend.data(), backend.size());
+        common->Printf("GameInput: keyboard and mouse from %s\n", reportedBackend.c_str());
+    }
+
+    // The first drain carries whatever was pressed while the engine was not yet
+    // there to be told - the demo download, the boot - which the view's feed
+    // drops too. The state it leaves behind is kept: a key still held then is
+    // released like any other.
+    if (!drained)
+    {
+        drained = true;
+        return;
+    }
+
+    auto movedX = 0.0f;
+    auto movedY = 0.0f;
+
+    for (const auto& event: frame.events())
+    {
+        switch (event.type)
+        {
+            case InputEventType::KeyDown:
+                if (feedTakesPresses(Feed::gameInput))
+                    pressKey(keynumFor(event.code), Feed::gameInput);
+                break;
+
+            case InputEventType::KeyUp:
+                releaseKey(keynumFor(event.code), Feed::gameInput);
+                break;
+
+            case InputEventType::MouseDown:
+            case InputEventType::MouseUp:
+            {
+                // GCMouse names a fourth button - its first auxiliary one -
+                // which the view's feed cannot (plan.md §5, gap 15).
+                auto key = 0;
+                auto action = 0;
+
+                switch ((MouseButton) event.code)
+                {
+                    case MouseButton::Left: key = K_MOUSE1; action = M_ACTION1; break;
+                    case MouseButton::Right: key = K_MOUSE2; action = M_ACTION2; break;
+                    case MouseButton::Middle: key = K_MOUSE3; action = M_ACTION3; break;
+                    case MouseButton::Other: key = K_MOUSE4; action = M_ACTION4; break;
+                }
+
+                if (key != 0)
+                    mouseButtonChanged(key,
+                                       action,
+                                       event.type == InputEventType::MouseDown,
+                                       Feed::gameInput);
+                break;
+            }
+
+            case InputEventType::MouseMove:
+                movedX += event.delta.x;
+                movedY += event.delta.y;
+
+                if (inGameInputMode)
+                    dhewm3::Input::relativeMotion(event.delta.x, event.delta.y);
+                break;
+        }
+    }
+
+    // What the ring had no room for is summed into mouseDelta() and is in no
+    // event, so the difference is the movement the events above missed.
+    const auto total = frame.mouseDelta();
+
+    if (inGameInputMode)
+        dhewm3::Input::relativeMotion(total.x - movedX, total.y - movedY);
+
+    if (in_debugInput.GetBool() && (total.x != 0.0f || total.y != 0.0f))
+        common->Printf("in_debugInput: mouse %.1f %.1f from GameInput%s\n",
+                       total.x,
+                       total.y,
+                       inGameInputMode ? "" : " (not in game, dropped)");
+}
+
 void Sys_GenerateEvents()
 {
     D3P_ScopedCPUSample(Sys_GenerateEvents);
@@ -1137,8 +1469,10 @@ void Sys_GenerateEvents()
     if (auto* line = Sys_ConsoleInput())
         pushConsoleEvent(line);
 
-    // Nothing to pump: eacp's loop delivers input by callback, between frames,
-    // so the queue is already filled by the time this runs.
+    // The view's events need no pumping - eacp's loop delivers them by
+    // callback, between frames, so they are queued by the time this runs.
+    // GameInput's are taken now.
+    drainGameInput();
 }
 
 /*

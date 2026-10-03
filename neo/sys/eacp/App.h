@@ -13,6 +13,7 @@ dhewm 3 on eacp - the application object Apps::run<T>() owns.
 
 #include "../../framework/Licensee.h"
 
+#include <eacp/Graphics/Input/GameInput.h>
 #include <eacp/Graphics/Window/Window.h>
 
 namespace dhewm3
@@ -53,9 +54,20 @@ struct App
         // the window having it within the session.
         window.events.onActivationChanged = [](bool isKey)
         { Input::setFocus(isKey); };
+
+        Input::setGameInput(&gameInput);
     }
 
+    ~App() { Input::setGameInput(nullptr); }
+
     Graphics::Window window {windowOptions()};
+
+    // The game's keyboard and mouse (Input.h). Between the window, which it
+    // listens to and must outlive it, and the view, whose destructor is where
+    // the engine shuts down - so nothing the engine does on its way out finds
+    // it gone.
+    Graphics::GameInput gameInput {window};
+
     View view;
 };
 } // namespace dhewm3

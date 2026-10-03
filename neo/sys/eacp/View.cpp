@@ -181,11 +181,13 @@ void View::update(Threads::FrameTime)
     // and this is the side of common->Frame() where they are the mode's.
     GLimp_UpdateWindowSize();
 
-    // Shift, Ctrl and Alt arrive as state and never as key events (plan.md §5,
-    // gap 9), so they are polled once a frame and the difference is turned into
-    // the down/up pair the engine binds - _attack, _strafe and _speed. Read
-    // from the window rather than globally so a modifier held while another app
-    // is in front is not the player's.
+    // Shift, Ctrl and Alt arrive at the view as state and never as key events
+    // (plan.md §5, gap 9), so they are polled once a frame and the difference is
+    // turned into the down/up pair the engine binds - _attack, _strafe and
+    // _speed. In game GameInput delivers them as keys instead, and Input.cpp
+    // decides which feed is heard (Input.h). Read from the window rather than
+    // globally so a modifier held while another app is in front is not the
+    // player's.
     if (auto* host = getWindow())
         Input::syncModifiers(host->getModifiers());
 }
