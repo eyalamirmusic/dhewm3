@@ -1,8 +1,8 @@
 # ABOUT
 
 _dhewm 3_ is a _Doom 3_ GPL source port. **This fork targets macOS and Windows**, and
-renders through Metal and Direct3D 12 rather than OpenGL. See [plan.md](./plan.md) for
-what that means and what is still missing.
+renders through Metal and Direct3D 12 rather than OpenGL. The port is complete; its
+step-by-step record lives in git history at `git show b2212f9:plan.md`.
 
 The goal of _dhewm 3_ is bring _DOOM 3_ to all suitable platforms.
 
@@ -199,7 +199,7 @@ set EACP_D3D12_WARP=1
 WARP is the D3D12 reference implementation and is far too slow to play on, but it is
 right - so anything that misbehaves on a GPU and behaves there is the driver. Virtual
 GPUs (Parallels, VMware, some remote-desktop stacks) are where this actually comes up;
-see [plan.md](./plan.md), Phase 2 step 11.
+see the port's plan at `git show b2212f9:plan.md`, Phase 2 step 11.
 
 ## Contributing
 

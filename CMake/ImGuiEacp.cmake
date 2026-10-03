@@ -1,5 +1,5 @@
 # imgui-eacp - Dear ImGui's two backends for eacp, which is what lights the F10
-# settings menu back up. See ../plan.md, Phase 2 step 7.
+# settings menu back up. See `git show b2212f9:plan.md`, Phase 2 step 7.
 #
 # The port uses the renderer half (Gui::DrawRenderer) and the input mapping
 # (Gui::KeyMap) and not Gui::ImGuiView: that class is a GPUView with its own

@@ -231,12 +231,12 @@ This can be configured with the following CVars:
   *On this fork the window is eacp's and none of the four above reaches it yet: the window
   is created at a fixed size, in windowed mode, and cannot be resized or made fullscreen
   from the console. The cvars are kept because they archive, and because the window
-  parameters are a scheduled step (`plan.md` §5, gap 8).*
+  parameters are an open eacp gap (gap 8 in the port's plan, `git show b2212f9:plan.md`).*
 
 - `r_useSoftParticles` Soften particle transitions when player walks through them or they cross solid geometry.
    Needs r_enableDepthCapture. Can slow down rendering! `1`: enable (default), `0`: disable.
    Not implemented on this fork: the soft-particle program is the one piece of the
-   renderer that was not ported (`plan.md` §8), so particles have hard edges whatever
+   renderer that was not ported (`git show b2212f9:plan.md`, §8), so particles have hard edges whatever
    this is set to.
 - `r_enableDepthCapture` Enable capturing depth buffer to texture. `0`: disable, `1`: enable,  
   `-1`: enable automatically (if soft particles are enabled; the default).   

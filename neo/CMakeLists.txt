@@ -13,8 +13,8 @@ endif()
 # Two hosts, one platform layer. eacp owns the window, the input, the GPU and the
 # main loop on both of them; what differs is the Sys_ layer underneath - the
 # paths, the DLLs, the clock, the console output - which is sys/posix/ plus
-# sys/eacp/Platform.mm on macOS and sys/win32/ on Windows. See plan.md, Phase 2
-# step 11.
+# sys/eacp/Platform.mm on macOS and sys/win32/ on Windows. See the port's
+# plan at `git show b2212f9:plan.md`, Phase 2 step 11.
 if(NOT APPLE AND NOT WIN32)
 	message(FATAL_ERROR "This fork of dhewm3 supports macOS and Windows; there is no eacp host for this platform.")
 endif()
@@ -814,8 +814,8 @@ endif()
 
 # There were two executables here for the whole of Phase 2 - the SDL/GL one the
 # regression gate measured, and the eacp one growing until it matched. Step 5
-# deleted the first the day the second passed that gate (plan.md, Phase 2 step
-# 5), and this is what is left.
+# deleted the first the day the second passed that gate (`git show
+# b2212f9:plan.md`, Phase 2 step 5), and this is what is left.
 if(CORE)
 	# MACOSX_BUNDLE is the macOS half of what eacp_set_gui_subsystem() does for
 	# Windows below: an app that owns a window rather than a console.

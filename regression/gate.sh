@@ -46,7 +46,7 @@
 # if you still have it, it is exactly what this catches.
 #
 # The frame is driven by the display link, which stops when the panel sleeps
-# (plan.md section 5, gap 13) - so hold the display awake for the run:
+# (`git show b2212f9:plan.md`, section 5, gap 13) - so hold the display awake for the run:
 #
 #   caffeinate -du ./regression/gate.sh capture x
 #

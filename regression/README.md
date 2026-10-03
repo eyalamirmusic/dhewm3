@@ -30,7 +30,7 @@ differs on every one of them. A gate that cannot fail is not a gate.
 A capture takes about twenty seconds and writes 297 frames at 320x240.
 
 **Hold the display awake.** The frame is driven by the display link, which stops
-when the panel sleeps (plan.md §5, gap 13) - and a capture that stops half way
+when the panel sleeps (`git show b2212f9:plan.md`, §5, gap 13) - and a capture that stops half way
 looks like a hang. `caffeinate -du` in front of the run is the whole fix, and it
 is not optional:
 
@@ -118,7 +118,7 @@ with it - for the rest of the run, on any binary in that range and at any size.
 It is not a picture and not a screenshot bug: an eacp frame is one command
 buffer, a load draws whole screens inside the one `common->Frame()` it is open
 around, and `com_fixedTic` takes the pacing off that loop until the buffer runs
-the driver out of kernel storage (plan.md §6, "The black frame under a fixed
+the driver out of kernel storage (`git show b2212f9:plan.md`, §6, "The black frame under a fixed
 tic"). If the limit ever comes back, the one-line reproducer is
 `com_wipeSeconds 10` at the ordinary clock, which crosses it without
 `com_fixedTic` and aborts out of
@@ -252,7 +252,7 @@ Two things about the level are worth knowing before editing the tour:
   thing being measured. Measure a feature on the replay, or on pinned 3D cameras,
   where the run-to-run floor is 0.000.
 
-  This is not hypothetical. §6 of `plan.md` carried an "over-bright frame" as a
+  This is not hypothetical. §6 of the port's plan (`git show b2212f9:plan.md`) carried an "over-bright frame" as a
   defect of the eacp backend for two steps on the strength of a comparison made
   this way; pinned properly, both builds drew it.
 
