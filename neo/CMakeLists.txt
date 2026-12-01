@@ -1,6 +1,6 @@
 # dhewm3 - a Doom 3 source port, on the eacp platform layer.
 #
-# Supported targets: macOS and Windows.
+# Supported targets: macOS, Windows and Linux.
 # Everything is driven from the repository root, see ../CMakeLists.txt.
 
 # dhewm3 used to be configured by pointing CMake at neo/ directly. That still half-works
@@ -10,13 +10,18 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
 	message(FATAL_ERROR "Configure from the repository root, not from neo/, e.g. `cmake -B build`")
 endif()
 
-# Two hosts, one platform layer. eacp owns the window, the input, the GPU and the
-# main loop on both of them; what differs is the Sys_ layer underneath - the
+# Three hosts, one platform layer. eacp owns the window, the input, the GPU and
+# the main loop on all of them; what differs is the Sys_ layer underneath - the
 # paths, the DLLs, the clock, the console output - which is sys/posix/ plus
-# sys/eacp/Platform.mm on macOS and sys/win32/ on Windows. See the port's
-# plan at `git show b2212f9:plan.md`, Phase 2 step 11.
-if(NOT APPLE AND NOT WIN32)
-	message(FATAL_ERROR "This fork of dhewm3 supports macOS and Windows; there is no eacp host for this platform.")
+# sys/eacp/Platform.mm on macOS, sys/posix/ plus sys/linux/ on Linux, and
+# sys/win32/ on Windows. See the port's plan at `git show b2212f9:plan.md`,
+# Phase 2 step 11.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	set(D3_LINUX ON)
+endif()
+
+if(NOT APPLE AND NOT WIN32 AND NOT D3_LINUX)
+	message(FATAL_ERROR "This fork of dhewm3 supports macOS, Windows and Linux; there is no eacp host for this platform.")
 endif()
 
 if(APPLE)
@@ -120,6 +125,16 @@ function(disable_warning name)
 	endif()
 endfunction()
 
+# The same, for a warning that only exists for C++: GCC rejects those on a C
+# source file with "valid for C++/ObjC++ but not for C" (clang does not mind).
+function(disable_cxx_warning name)
+	string(MAKE_C_IDENTIFIER "have_warning_${name}" have_it)
+	check_cxx_compiler_flag("-W${name}" ${have_it})
+	if(${have_it})
+		add_compile_options("$<$<COMPILE_LANGUAGE:CXX,OBJCXX>:-Wno-${name}>")
+	endif()
+endfunction()
+
 if(MSVC)
 	add_compile_options(/MP)			# build with all cores
 	add_compile_options(/W3)
@@ -183,8 +198,8 @@ else() # GCC / clang (incl. AppleClang and MinGW)
 	# would otherwise drown out anything worth reading:
 	disable_warning(sign-compare)
 	disable_warning(switch)
-	disable_warning(c++20-compat)		# variables named "requires"
-	disable_warning(class-memaccess)	# memcpy() on non-trivial classes (GCC's name)
+	disable_cxx_warning(c++20-compat)	# variables named "requires"
+	disable_cxx_warning(class-memaccess)	# memcpy() on non-trivial classes (GCC's name)
 	disable_warning(nontrivial-memcall)	# ... and clang's name for it
 	disable_warning(deprecated-declarations)	# sprintf() etc, deprecated by recent macOS SDKs
 	disable_warning(unused-but-set-variable)
@@ -234,6 +249,8 @@ endforeach()
 if(APPLE)
 	set(os "macosx")
 	add_compile_definitions(MACOS_X=1)
+elseif(D3_LINUX)
+	set(os "linux")
 else()
 	set(os "windows")
 	# Windows 10 and up. Doom 3 asked for 0x0501 (XP) and upstream dhewm3 kept
@@ -343,6 +360,13 @@ set(src_renderer
 )
 
 always_optimize_sourcefile(renderer/stblib_impls.c)
+
+# eacp's Linux image codec carries stb_image and stb_image_write with external
+# linkage, so on Linux the engine uses those instead of compiling its own (the
+# comment at the top of stblib_impls.c says why that is safe).
+if(D3_LINUX)
+	set_source_files_properties(renderer/stblib_impls.c PROPERTIES COMPILE_DEFINITIONS D3_STB_FROM_EACP)
+endif()
 
 add_globbed_headers(src_renderer "renderer")
 
@@ -782,6 +806,12 @@ if(APPLE)
 		sys/posix/posix_main.cpp
 		sys/osx/macosx_misc.mm
 	)
+elseif(D3_LINUX)
+	list(APPEND src_sys
+		sys/linux/linux_main.cpp
+		sys/posix/posix_net.cpp
+		sys/posix/posix_main.cpp
+	)
 else()
 	list(APPEND src_sys
 		sys/win32/win_local.h
@@ -861,6 +891,11 @@ if(CORE)
 		if(HAVE_NO_WARN_DUPLICATE_LIBRARIES)
 			target_link_options(dhewm3 PRIVATE "LINKER:-no_warn_duplicate_libraries")
 		endif()
+	elseif(D3_LINUX)
+		# dlopen() for the game libraries (in libc itself since glibc 2.34, a
+		# separate libdl before it) and the threads sys/threads.cpp starts.
+		find_package(Threads REQUIRED)
+		target_link_libraries(dhewm3 PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
 	else()
 		# What sys/win32/ needs and eacp does not already bring: the sockets and
 		# the adapter table for win_net.cpp, the shell for Sys_GetPath's

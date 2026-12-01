@@ -35,7 +35,9 @@ if(APPLE)
 endif()
 
 # An installed one still wins on Windows, for anyone who has one: a build against
-# vcpkg's or a hand-built SDK should not silently fetch a second copy.
+# vcpkg's or a hand-built SDK should not silently fetch a second copy. Linux takes
+# the same path: the distribution's openal-soft-devel (or libopenal-dev) installs
+# the config package, and without it openal-soft is fetched like on Windows.
 find_package(OpenAL QUIET CONFIG)
 if(OpenAL_FOUND)
 	message(STATUS "OpenAL Soft found at ${OpenAL_DIR}")

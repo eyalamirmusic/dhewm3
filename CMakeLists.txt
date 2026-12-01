@@ -1,6 +1,6 @@
 # dhewm3 - a Doom 3 source port, on the eacp platform layer.
 #
-# This fork supports macOS and Windows.
+# This fork supports macOS, Windows and Linux.
 # The actual buildsystem lives in neo/, this file just wires it up so that
 # `cmake -B build` works from the repository root.
 
