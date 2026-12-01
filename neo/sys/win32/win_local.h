@@ -42,7 +42,9 @@ the input on this host, so none of the three files below has a use for any of
 it; win_main.cpp says which of them went and why.
 */
 
+#ifndef WIN32_LEAN_AND_MEAN // the buildsystem defines it too
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <winsock2.h>
 #include <windows.h>
 #include <mmsystem.h>

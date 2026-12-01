@@ -550,7 +550,7 @@ void idSessionLocal::ShowLoadingGui() {
 	// Try and prevent the while loop from being skipped over (long hitch on the main thread?)
 	int stop = Sys_Milliseconds() + 1000;
 	int force = 10;
-	while ( Sys_Milliseconds() < stop || force-- > 0 ) {
+	while ( (int)Sys_Milliseconds() < stop || force-- > 0 ) {
 		Com_UpdateFrameTime(); // DG: put updating com_frameTime into a function
 		session->Frame();
 		session->UpdateScreen( false );
@@ -2745,7 +2745,7 @@ void idSessionLocal::Frame() {
 
 	if ( authEmitTimeout ) {
 		// waiting for a game auth
-		if ( Sys_Milliseconds() > authEmitTimeout ) {
+		if ( (int)Sys_Milliseconds() > authEmitTimeout ) {
 			// expired with no reply
 			// means that if a firewall is blocking the master, we will let through
 			common->DPrintf( "no reply from auth\n" );

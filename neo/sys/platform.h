@@ -261,7 +261,9 @@ If you have questions concerning this license or the applicable additional terms
 #include <math.h>
 
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN // the buildsystem defines it too
 #define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #undef FindText								// stupid namespace poluting Microsoft monkeys
 #endif

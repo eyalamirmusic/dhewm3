@@ -304,7 +304,7 @@ void idServerScan::RunFrame( ) {
 	}
 
 	if ( scan_state == WAIT_ON_INIT ) {
-		if ( Sys_Milliseconds() >= endWaitTime ) {
+		if ( (int)Sys_Milliseconds() >= endWaitTime ) {
 				scan_state = IDLE;
 				NetScan();
 			}
@@ -344,7 +344,7 @@ void idServerScan::RunFrame( ) {
 	}
 
 	// update state
-	if ( ( !incoming_net || ( incoming_useTimeout && Sys_Milliseconds() > incoming_lastTime ) ) && net_info.GetNumKeyVals() == 0 ) {
+	if ( ( !incoming_net || ( incoming_useTimeout && (int)Sys_Milliseconds() > incoming_lastTime ) ) && net_info.GetNumKeyVals() == 0 ) {
 		EndServers();
 		// the list is complete, we are no longer waiting for any getInfo replies
 		common->Printf( "Scanned %d servers.\n", cur_info );

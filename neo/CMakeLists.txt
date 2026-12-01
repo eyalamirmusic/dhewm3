@@ -892,6 +892,19 @@ if(CORE)
 	# nothing else.
 	set_target_properties(dhewm3 PROPERTIES CXX_STANDARD 20)
 
+	# -ffinite-math-only (set for the whole tree above) is a promise that no
+	# value is ever inf or NaN. The files that talk to eacp cannot make it:
+	# eacp's maths headers pass infinity around on purpose (Mat4's infinite far
+	# plane is a default argument), which clang reports as undefined behaviour
+	# under that flag. These files do no hot maths of their own, so they give
+	# the promise back rather than compile eacp's inline code under it.
+	if(NOT MSVC)
+		set(eacp_host_sources ${src_sys} ${src_renderbackend})
+		list(FILTER eacp_host_sources INCLUDE REGEX "^sys/eacp/|_Eacp\\.")
+		list(FILTER eacp_host_sources INCLUDE REGEX "\\.(cpp|mm)$")
+		set_property(SOURCE ${eacp_host_sources} APPEND PROPERTY COMPILE_OPTIONS -fno-finite-math-only)
+	endif()
+
 	if(APPLE)
 		set(bundle_id "org.dhewm3.Dhewm3")
 		set_target_properties(dhewm3 PROPERTIES
