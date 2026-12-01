@@ -83,10 +83,31 @@ endfunction()
 
 imgui_eacp_track_branch("${IMGUI_EACP_GIT_TAG}")
 
-# Its apps and its tests turn themselves off when it is not the top-level
-# project, so this brings in one static library and nothing else.
-CPMAddPackage(
-	NAME imgui-eacp
-	GITHUB_REPOSITORY eyalamirmusic/imgui-eacp
-	GIT_TAG ${IMGUI_EACP_GIT_TAG}
-)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	# imgui-eacp's root CMakeLists stops the configure on anything that is not
+	# Apple or Windows, from when eacp's GPU module was not built on Linux. It is
+	# now (Vulkan), and the library itself is portable - the one platform #if in
+	# it is a font path that already has a fallback - so until that guard admits
+	# Linux, do on Linux what its root does after the guard: answer its two
+	# find_packages (with this directory's modules, as above), define the
+	# warnings target its library links, and add the library directory alone.
+	CPMAddPackage(
+		NAME imgui-eacp
+		GITHUB_REPOSITORY eyalamirmusic/imgui-eacp
+		GIT_TAG ${IMGUI_EACP_GIT_TAG}
+		DOWNLOAD_ONLY YES
+	)
+
+	find_package(EACP REQUIRED)
+	find_package(ImGui REQUIRED)
+	include("${imgui-eacp_SOURCE_DIR}/CMake/ImGuiEacpWarnings.cmake")
+	add_subdirectory("${imgui-eacp_SOURCE_DIR}/Lib" "${imgui-eacp_BINARY_DIR}/Lib")
+else()
+	# Its apps and its tests turn themselves off when it is not the top-level
+	# project, so this brings in one static library and nothing else.
+	CPMAddPackage(
+		NAME imgui-eacp
+		GITHUB_REPOSITORY eyalamirmusic/imgui-eacp
+		GIT_TAG ${IMGUI_EACP_GIT_TAG}
+	)
+endif()

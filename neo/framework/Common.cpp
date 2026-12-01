@@ -2609,8 +2609,9 @@ void idCommonLocal::LoadGameDLLbyName( const char *dll, idStr& s ) {
 			s.AppendPath(dll);
 			gameDLL = sys->DLL_Load(s);
 		}
-	#elif !defined(__AROS__)
-		// then the install folder on *nix
+	#elif defined(BUILD_LIBDIR)
+		// then the install folder on *nix, for a buildsystem that defines one
+		// (this one does not: the game libraries are next to the executable)
 		if (!gameDLL) {
 			s = BUILD_LIBDIR;
 			s.AppendPath(dll);
