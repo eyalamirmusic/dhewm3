@@ -719,12 +719,12 @@ void Sys_Shutdown( void ) {
 #endif
 
 static double perfCountToMS = 0.0; // set in Win_InitTime()
-static LARGE_INTEGER firstCount = { 0 };
+static LARGE_INTEGER firstCount = {};
 
 static size_t pauseLoopsPer5usec = 100; // set in Win_InitTime()
 
 static void Win_InitTime() {
-	LARGE_INTEGER freq = { 0 };
+	LARGE_INTEGER freq = {};
 	QueryPerformanceFrequency(&freq); // in Hz
 	perfCountToMS = 1000.0 / (double)freq.QuadPart; // 1/freq would be factor for seconds, we want milliseconds
 	QueryPerformanceCounter(&firstCount);

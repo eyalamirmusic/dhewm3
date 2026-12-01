@@ -135,9 +135,31 @@ function(disable_cxx_warning name)
 	endif()
 endfunction()
 
+# Warnings that fire hundreds or thousands of times in this 2004 codebase and
+# would otherwise drown out anything worth reading. For every clang and GCC,
+# clang-cl included: that one takes the MSVC branch below, whose /wd list it
+# ignores, but its /W3 is clang's -Wall.
+function(disable_legacy_warnings)
+	disable_warning(sign-compare)
+	disable_warning(switch)
+	disable_cxx_warning(c++20-compat)	# variables named "requires"
+	disable_cxx_warning(class-memaccess)	# memcpy() on non-trivial classes (GCC's name)
+	disable_warning(nontrivial-memcall)	# ... and clang's name for it
+	disable_warning(deprecated-declarations)	# sprintf() etc, deprecated by recent macOS SDKs
+	disable_warning(unused-but-set-variable)
+	disable_warning(unused-private-field)
+	disable_warning(unused-const-variable)
+	disable_warning(unused-function)
+	disable_warning(self-assign-field)
+endfunction()
+
 if(MSVC)
-	add_compile_options(/MP)			# build with all cores
 	add_compile_options(/W3)
+	if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")	# clang-cl
+		disable_legacy_warnings()	# after /W3, which would turn them back on
+	else()
+		add_compile_options(/MP)		# build with all cores (clang-cl has no /MP; Ninja runs it in parallel)
+	endif()
 	add_compile_options(/we4840)		# passing a class to a vararg function (probably printf-like)
 	# truncating int<->pointer conversions are errors, for 64bit safety
 	add_compile_options(/we4306 /we4311 /we4312 /we4302)
@@ -194,19 +216,7 @@ else() # GCC / clang (incl. AppleClang and MinGW)
 
 	add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-Woverloaded-virtual>)
 
-	# Warnings that fire hundreds or thousands of times in this 2004 codebase and
-	# would otherwise drown out anything worth reading:
-	disable_warning(sign-compare)
-	disable_warning(switch)
-	disable_cxx_warning(c++20-compat)	# variables named "requires"
-	disable_cxx_warning(class-memaccess)	# memcpy() on non-trivial classes (GCC's name)
-	disable_warning(nontrivial-memcall)	# ... and clang's name for it
-	disable_warning(deprecated-declarations)	# sprintf() etc, deprecated by recent macOS SDKs
-	disable_warning(unused-but-set-variable)
-	disable_warning(unused-private-field)
-	disable_warning(unused-const-variable)
-	disable_warning(unused-function)
-	disable_warning(self-assign-field)
+	disable_legacy_warnings()
 
 	set(CMAKE_C_FLAGS_DEBUG				"-g -ggdb -D_DEBUG -O0")
 	set(CMAKE_C_FLAGS_RELEASE			"-O2 -fomit-frame-pointer")

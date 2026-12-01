@@ -109,7 +109,7 @@ If you have questions concerning this license or the applicable additional terms
 // DG: alternative to forced inlining of ID_INLINE for functions that do alloca()
 //     and are called in a loop so inlining them might cause stack overflow
 #define ID_MAYBE_INLINE				__inline
-#define ID_STATIC_TEMPLATE			static
+#define ID_STATIC_TEMPLATE			// was `static`: an MSVC extension clang-cl warns about (-Wmicrosoft-template)
 #define assertmem( x, y )			assert( _CrtIsValidPointer( x, y, true ) )
 #else
 #ifdef GAME_DLL

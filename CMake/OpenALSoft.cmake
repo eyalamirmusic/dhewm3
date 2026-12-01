@@ -71,6 +71,35 @@ CPMAddPackage(
 		"LIBTYPE SHARED"
 )
 
+# MSVC 14.52 reports C4161 "#pragma pack(pop...): more pops than pushes" in its
+# own stdarg.h and the SDK's assert.h when they come after the copy of {fmt}
+# (11.1.1) that openal-soft bundles - core/logging.h followed by <cstdarg> is
+# enough. The preprocessed source pushes and pops in balance, so the pack state
+# is fine and the warning is the compiler's; it is not dhewm3's code, and it is
+# silenced for this target only. (cl only: clang-cl does not have the warning.)
+if(CMAKE_CXX_COMPILER_ID STREQUAL "MSVC" AND TARGET OpenAL)
+	target_compile_options(OpenAL PRIVATE /wd4161)
+endif()
+
+# clang (clang-cl on Windows) has two complaints about openal-soft 1.24.3 that
+# land in nearly every one of its translation units, both from headers that
+# all of them include:
+# - -Wdeprecated-literal-operator: common/alnumeric.h declares its _i64, _z...
+#   literals as `operator "" _z`, a spelling C++23 deprecated in favour of
+#   `operator""_z`.
+# - -Winvalid-offsetof: core/converter.h takes offsetof() of SampleConverter,
+#   which is not standard-layout. Every supported compiler lays it out the way
+#   the code expects; the warning is about what the standard guarantees.
+# Neither is dhewm3's code, so they are silenced for openal-soft's own targets.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+	foreach(alsoft_target OpenAL alsoft.common)
+		if(TARGET ${alsoft_target})
+			target_compile_options(${alsoft_target} PRIVATE
+				-Wno-deprecated-literal-operator -Wno-invalid-offsetof)
+		endif()
+	endforeach()
+endif()
+
 # openal-soft's own target is plain `OpenAL`; the namespaced name is what its
 # installed config package exports, and older tags do not alias it in-tree.
 if(NOT TARGET OpenAL::OpenAL)
