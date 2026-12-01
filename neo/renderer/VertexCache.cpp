@@ -205,7 +205,15 @@ void idVertexCache::Shutdown() {
 	// both ends of that are true: the headers are about to stop existing under
 	// headerAllocator.Shutdown, and the backend that owns the buffers is not
 	// taken down until ShutdownOpenGL, which is after this.
-	PurgeAll();
+	//
+	// Only once Init has linked the list heads, though: it runs from
+	// R_InitOpenGL, and a fatal error before that (R_InitMaterials without game
+	// data, say) shuts the renderer down with the heads still zeroed. Walking
+	// them then is a NULL block, an Error inside FatalError, and an exit that
+	// never shows the error the user needed to see.
+	if ( staticHeaders.next != NULL ) {
+		PurgeAll();
+	}
 
 	headerAllocator.Shutdown();
 }
