@@ -1006,7 +1006,7 @@ if(CORE)
 		# CORS headers, so this is a relay that does: tools/web-proxy/ is a
 		# Cloudflare Worker for exactly that file. The page can override it at
 		# run time (?demoUrl=... or Module.dhewm3DemoUrl, sys/web/DemoFetch.js).
-		set(DHEWM3_WEB_DEMO_URL "https://dhewm3-demo-proxy.YOUR-ACCOUNT.workers.dev/" CACHE STRING
+		set(DHEWM3_WEB_DEMO_URL "https://dhewm3-demo-proxy.eyalamirmusic.workers.dev/" CACHE STRING
 			"The URL the web build fetches the Doom 3 demo installer from (a CORS relay, see tools/web-proxy)")
 		set_property(SOURCE sys/eacp/DemoData.cpp APPEND PROPERTY
 			COMPILE_DEFINITIONS "DHEWM3_WEB_DEMO_URL=\"${DHEWM3_WEB_DEMO_URL}\"")

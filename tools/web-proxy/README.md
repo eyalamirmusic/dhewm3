@@ -37,9 +37,10 @@ should answer `206` with `Access-Control-Allow-Origin: http://localhost:8000`.
 
 Any one of these, from the most to the least permanent:
 
-- **GitHub Pages**: set the repository variable `DHEWM3_WEB_DEMO_URL`
-  (Settings, Secrets and variables, Actions, Variables) to the Worker's URL;
-  `.github/workflows/pages.yml` passes it to CMake.
+- **The default**: the `DHEWM3_WEB_DEMO_URL` cache variable in
+  `neo/CMakeLists.txt` defaults to the deployed Worker,
+  `https://dhewm3-demo-proxy.eyalamirmusic.workers.dev/`; the GitHub Pages
+  build (`.github/workflows/pages.yml`) uses that default.
 - **A local build**: configure with `-DDHEWM3_WEB_DEMO_URL=<url>`.
 - **At run time, no rebuild**: open the page with `?demoUrl=<url>` (URL-encoded),
   or set `Module.dhewm3DemoUrl` in the page before `dhewm3.js` loads.
