@@ -1,0 +1,89 @@
+name: Pages
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# The web build (neo/sys/web/): dhewm3 compiled to wasm32 with Emscripten and
+# drawn with WebGPU, deployed to GitHub Pages as three static files -
+# index.html, dhewm3.js and dhewm3.wasm, which the build lays out in
+# build/site. The Doom 3 demo it plays is streamed at run time from the URL in
+# the repository variable DHEWM3_WEB_DEMO_URL (Settings > Secrets and variables
+# > Actions > Variables), a CORS relay such as tools/web-proxy/.
+jobs:
+  build:
+    name: Build the web version
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages-build-${{ github.ref }}
+      cancel-in-progress: true
+    env:
+      EMSCRIPTEN_VERSION: 7.0.0
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Ninja and Emscripten
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          git clone --depth 1 --branch "$EMSCRIPTEN_VERSION" https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
+          "$HOME/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
+          "$HOME/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
+          echo "EMSDK=$HOME/emsdk" >> "$GITHUB_ENV"
+          "$HOME/emsdk/upstream/emscripten/em++" --version
+
+      - name: Cache the Emscripten ports
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: emscripten-ports-${{ env.EMSCRIPTEN_VERSION }}
+          path: |
+            ~/emsdk/upstream/emscripten/cache/ports
+            ~/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libemdawnwebgpu-*
+
+      - name: Configure
+        env:
+          DEMO_URL: ${{ vars.DHEWM3_WEB_DEMO_URL }}
+        run: |
+          extra=()
+          if [ -n "$DEMO_URL" ]; then
+            extra+=("-DDHEWM3_WEB_DEMO_URL=$DEMO_URL")
+          else
+            echo "::warning::The repository variable DHEWM3_WEB_DEMO_URL is not set, so the page will use the placeholder demo URL"
+          fi
+          cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+            -DEACP_WEB_SINGLE_FILE=OFF \
+            "${extra[@]}"
+
+      - name: Build
+        run: cmake --build build --target dhewm3
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: build/site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.ref == 'refs/heads/master'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
