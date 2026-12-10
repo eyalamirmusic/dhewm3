@@ -263,16 +263,34 @@ void View::drawDemoScreen(GPU::Frame& frame)
     // Two lines, because one is wider than the bar and a narrow window cuts it.
     const auto drawHint = [&](float y)
     {
+#ifdef __EMSCRIPTEN__
+        // A page has no command line and no Doom 3 directory to point it at.
+        text.draw("Nothing is stored between visits: a reload downloads it again.", {left, y}, dim);
+#else
         text.draw("To play the full game instead, quit and start dhewm3 with", {left, y}, dim);
         text.draw("+set fs_basepath <your Doom 3 directory>", {left, y + line}, dim);
+#endif
     };
 
     if (data.stage() == DemoData::Stage::failed)
     {
+        // The web build's errors end with where it fetched from, which is too
+        // long for one line beside the reason.
+        auto reason = data.error();
+        auto source = std::string {};
+        const auto from = reason.find(" (from ");
+
+        if (from != std::string::npos)
+        {
+            source = reason.substr(from + 1);
+            reason.resize(from);
+        }
+
         text.draw("The Doom 3 demo could not be fetched", {left, bar.y}, bright);
-        text.draw(data.error(), {left, bar.y + line * 1.5f}, red);
-        text.draw("Click anywhere to try again.", {left, bar.y + line * 3.0f}, dim);
-        drawHint(bar.y + line * 4.5f);
+        text.draw(reason, {left, bar.y + line * 1.5f}, red);
+        text.draw(source, {left, bar.y + line * 2.5f}, dim);
+        text.draw("Click anywhere to try again.", {left, bar.y + line * 4.0f}, dim);
+        drawHint(bar.y + line * 5.5f);
     }
     else
     {

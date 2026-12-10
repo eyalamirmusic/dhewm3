@@ -42,6 +42,10 @@ namespace dhewm3
 {
 using namespace eacp;
 
+#ifdef __EMSCRIPTEN__
+struct DemoWebStream; // DemoData.cpp
+#endif
+
 class DemoData
 {
 public:
@@ -93,6 +97,22 @@ private:
     bool usingDemo = false;
     FilePath directory;
     std::string problem;
+
+#ifdef __EMSCRIPTEN__
+    std::unique_ptr<DemoWebStream> webStream;
+
+public:
+    // The browser streams the installer rather than downloading it: each
+    // piece fetch() hands over is inflated and the pk4 written out of the tar
+    // as it arrives (sys/web/DemoFetch.js and DemoData.cpp), so the 485 MB
+    // installer is never held, only the 462 MB pk4 it unpacks to - in the
+    // in-memory file system, which is all a page has. A dropped connection
+    // resumes with a Range request where it stopped. Called by the stream
+    // when it has ended, with why it failed or nothing.
+    void webFinished(std::string error);
+
+private:
+#endif
 
     std::unique_ptr<OnlineResource> installer;
 

@@ -7,9 +7,15 @@
 #include <eacp/Network/OnlineResource/OnlineResources.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include <unistd.h>
+#endif
 
 #include "sys/platform.h"
 #include "framework/Common.h"
@@ -224,6 +230,15 @@ private:
         found = true;
         out.open(destination, std::ios::binary | std::ios::trunc);
 
+#ifdef __EMSCRIPTEN__
+        // The in-memory file system grows a file an eighth at a time, copying
+        // it each time - some fifty copies of up to 460 MB, and twice the
+        // file's size held at the last one. Sized once up front instead, the
+        // writes land in place.
+        if (out && truncate(destination.c_str(), (off_t) size) != 0)
+            problem = "Not enough memory for " + wanted + ".";
+#endif
+
         if (!out)
             problem = "Could not create " + wanted + ".";
         else if (size == 0)
@@ -401,13 +416,313 @@ std::string unpack(const FilePath& installer,
 }
 } // namespace
 
+#ifdef __EMSCRIPTEN__
+
+// Where the browser fetches the installer from. The host above sends no CORS
+// headers, so a page cannot read it directly: the default is the build's
+// DHEWM3_WEB_DEMO_URL (a CMake cache variable, normally the Cloudflare Worker
+// in tools/web-proxy/ that relays exactly that one file with CORS headers),
+// and the page can override it at run time without a rebuild - see
+// dhewm3_demo_resolve_url in sys/web/DemoFetch.js.
+#ifndef DHEWM3_WEB_DEMO_URL
+#define DHEWM3_WEB_DEMO_URL ""
+#endif
+
+extern "C"
+{
+// sys/web/DemoFetch.js
+char* dhewm3_demo_resolve_url(const char* defaultUrl, const char* originalUrl);
+void dhewm3_demo_fetch_start(const char* url);
+void dhewm3_demo_fetch_abort();
+}
+
+// The installer as a stream: the makeself script skipped, the gzip header
+// checked, the deflate stream inflated into the tar walker as each piece of it
+// arrives, and the gzip trailer held against what came out - the same checks
+// unpackPayload makes on a file, made on bytes that are never stored.
+struct DemoWebStream
+{
+    enum class Phase
+    {
+        script,
+        gzipHeader,
+        deflate,
+        trailer,
+        done
+    };
+
+    DemoWebStream(DemoData& ownerToUse, const std::filesystem::path& destinationPath)
+        : owner(ownerToUse)
+        , destination(destinationPath)
+        , part(std::filesystem::path(destinationPath) += ".part")
+        , tar(pk4Entry, part)
+    {
+        output.resize(1 << 20);
+    }
+
+    ~DemoWebStream()
+    {
+        if (inflating)
+            mz_inflateEnd(&stream);
+    }
+
+    // False once the stream is no good, and problem says why.
+    bool feed(const unsigned char* data, std::size_t size)
+    {
+        received += (std::int64_t) size;
+
+        while (size > 0 && problem.empty())
+        {
+            auto count = std::size_t {0};
+
+            switch (phase)
+            {
+                case Phase::script:
+                    count = (std::size_t) std::min<std::int64_t>(
+                        payloadOffset - skipped, (std::int64_t) size);
+                    skipped += (std::int64_t) count;
+
+                    if (skipped == payloadOffset)
+                        phase = Phase::gzipHeader;
+                    break;
+
+                case Phase::gzipHeader:
+                    count = std::min(sizeof(header) - headerFilled, size);
+                    std::memcpy(header + headerFilled, data, count);
+                    headerFilled += count;
+
+                    if (headerFilled == sizeof(header))
+                        startInflating();
+                    break;
+
+                case Phase::deflate:
+                    count = inflate(data, size);
+                    break;
+
+                case Phase::trailer:
+                    count = std::min(sizeof(trailer) - trailerFilled, size);
+                    std::memcpy(trailer + trailerFilled, data, count);
+                    trailerFilled += count;
+
+                    if (trailerFilled == sizeof(trailer))
+                        checkTrailer();
+                    break;
+
+                case Phase::done:
+                    // Whatever follows the gzip member: nothing, in the one
+                    // installer this reads, and the size check says so.
+                    count = size;
+                    break;
+            }
+
+            data += count;
+            size -= count;
+        }
+
+        return problem.empty();
+    }
+
+    // Once the transfer has ended without an error of its own.
+    void finish()
+    {
+        if (!problem.empty())
+            return;
+
+        if (received != payloadOffset + payloadSize)
+            problem = "The download is not the size of the demo installer ("
+                      + std::to_string(received) + " bytes).";
+        else if (phase != Phase::done)
+            problem = "The demo installer ends partway through.";
+        else
+        {
+            auto error = std::error_code {};
+            std::filesystem::rename(part, destination, error);
+
+            if (error)
+                problem = "Could not move demo00.pk4 into place: " + error.message();
+        }
+    }
+
+    void discard()
+    {
+        auto error = std::error_code {};
+        std::filesystem::remove(part, error);
+    }
+
+    DemoData& owner;
+    std::filesystem::path destination;
+    std::filesystem::path part;
+    std::string url;
+    std::string problem;
+    std::int64_t received = 0;
+
+private:
+    void startInflating()
+    {
+        if (header[0] != 0x1f || header[1] != 0x8b || header[2] != 8 || header[3] != 0)
+        {
+            problem = "The download is not the demo installer.";
+            return;
+        }
+
+        stream = mz_stream {};
+
+        if (mz_inflateInit2(&stream, -MZ_DEFAULT_WINDOW_BITS) != MZ_OK)
+        {
+            problem = "Could not start inflating the demo installer.";
+            return;
+        }
+
+        inflating = true;
+        phase = Phase::deflate;
+    }
+
+    // Inflates as much of one piece as belongs to the deflate stream and
+    // returns how much that was: all of it, unless the stream ends inside it.
+    std::size_t inflate(const unsigned char* data, std::size_t size)
+    {
+        stream.next_in = data;
+        stream.avail_in = (unsigned int) size;
+
+        while (true)
+        {
+            stream.next_out = output.data();
+            stream.avail_out = (unsigned int) output.size();
+
+            const auto status = mz_inflate(&stream, MZ_NO_FLUSH);
+
+            if (status != MZ_OK && status != MZ_STREAM_END && status != MZ_BUF_ERROR)
+            {
+                const auto* message = mz_error(status);
+                problem = std::string {"The demo installer is corrupt ("}
+                          + (message != nullptr ? message : "inflate failed") + ").";
+                return size;
+            }
+
+            const auto produced = output.size() - stream.avail_out;
+            checksum = mz_crc32(checksum, output.data(), produced);
+            length += produced;
+
+            if (produced > 0 && !tar.write(output.data(), produced))
+            {
+                problem = tar.error();
+                return size;
+            }
+
+            if (status == MZ_STREAM_END)
+            {
+                mz_inflateEnd(&stream);
+                inflating = false;
+                phase = Phase::trailer;
+                return size - stream.avail_in;
+            }
+
+            // Out of input, and the output buffer was not filled: all of this
+            // piece is in, and the next one is needed.
+            if (stream.avail_in == 0 && stream.avail_out > 0)
+                return size;
+        }
+    }
+
+    void checkTrailer()
+    {
+        phase = Phase::done;
+
+        if (littleEndian32(trailer) != (std::uint32_t) checksum
+            || littleEndian32(trailer + 4) != (std::uint32_t) length)
+            problem = "The download is corrupt: it does not match its own checksum.";
+        else if (!tar.finish())
+            problem = tar.error();
+    }
+
+    Phase phase = Phase::script;
+    std::int64_t skipped = 0;
+    unsigned char header[10] {};
+    std::size_t headerFilled = 0;
+    unsigned char trailer[8] {};
+    std::size_t trailerFilled = 0;
+
+    mz_stream stream {};
+    bool inflating = false;
+    std::vector<unsigned char> output;
+    mz_ulong checksum = MZ_CRC32_INIT;
+    std::uint64_t length = 0;
+
+    TarEntryWriter tar;
+};
+
+namespace
+{
+// The one DemoData whose stream DemoFetch.js is feeding. There is only ever
+// one: the view makes it on its first refresh and keeps it.
+DemoWebStream* activeWebStream = nullptr;
+} // namespace
+
+// The JS side of the stream calls these (sys/web/DemoFetch.js). Each piece is
+// handled in the call - inflated and written - so the fetch reads its next
+// piece only once this one is done, and a fast server cannot outrun memory.
+extern "C" EMSCRIPTEN_KEEPALIVE int dhewm3_demo_fetch_chunk(const unsigned char* data, int size)
+{
+    if (activeWebStream == nullptr)
+        return 0;
+
+    return activeWebStream->feed(data, (std::size_t) size) ? 1 : 0;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void dhewm3_demo_fetch_done(const char* error)
+{
+    if (activeWebStream == nullptr)
+        return;
+
+    auto& stream = *activeWebStream;
+
+    if (stream.problem.empty())
+    {
+        if (error != nullptr)
+            stream.problem = std::string {"The download failed: "} + error;
+        else
+            stream.finish();
+    }
+
+    stream.owner.webFinished(stream.problem);
+}
+
+void DemoData::webFinished(std::string error)
+{
+    activeWebStream = nullptr;
+
+    if (!error.empty())
+    {
+        webStream->discard();
+        const auto url = webStream->url;
+        webStream.reset();
+
+        fail(error + " (from " + url + ")");
+        return;
+    }
+
+    webStream.reset();
+    Sys_Printf("Unpacked the Doom 3 demo to %s\n", pk4Path(directory).c_str());
+    current = Stage::ready;
+}
+
+#endif // __EMSCRIPTEN__
+
 DemoData::DemoData()
 {
     if (engineFindsGameData())
         return;
 
     usingDemo = true;
+
+#ifdef __EMSCRIPTEN__
+    // The page's in-memory file system: empty on every load, so the demo is
+    // always fetched, and nothing about it is kept (eacp's OnlineResources
+    // folder would be no more lasting).
+    directory = FilePath {"/dhewm3-demo"};
+#else
     directory = OnlineResources::get().getDirectory();
+#endif
 
     if (File {pk4Path(directory)}.exists())
         return;
@@ -423,6 +738,15 @@ DemoData::~DemoData()
 
     if (unpacker.joinable())
         unpacker.join();
+
+#ifdef __EMSCRIPTEN__
+    if (webStream != nullptr)
+    {
+        activeWebStream = nullptr;
+        dhewm3_demo_fetch_abort();
+        webStream->discard();
+    }
+#endif
 }
 
 void DemoData::update()
@@ -449,6 +773,11 @@ void DemoData::update()
 
 std::int64_t DemoData::bytesDone() const
 {
+#ifdef __EMSCRIPTEN__
+    if (current == Stage::downloading && webStream != nullptr)
+        return webStream->received;
+#endif
+
     if (current == Stage::unpacking)
         return unpackedBytes;
 
@@ -460,6 +789,12 @@ std::int64_t DemoData::bytesDone() const
 
 std::int64_t DemoData::bytesTotal() const
 {
+#ifdef __EMSCRIPTEN__
+    // Known, whatever the server or a proxy in front of it says.
+    if (current == Stage::downloading)
+        return payloadOffset + payloadSize;
+#endif
+
     if (current == Stage::unpacking)
         return payloadSize;
 
@@ -490,6 +825,25 @@ void DemoData::startDownload()
 
     current = Stage::downloading;
     problem.clear();
+
+#ifdef __EMSCRIPTEN__
+    {
+        auto error = std::error_code {};
+        std::filesystem::create_directories(toStdPath(pk4Path(directory)).parent_path(), error);
+
+        webStream = std::make_unique<DemoWebStream>(*this, toStdPath(pk4Path(directory)));
+
+        char* resolved = dhewm3_demo_resolve_url(DHEWM3_WEB_DEMO_URL, installerUrl);
+        webStream->url = resolved != nullptr ? resolved : installerUrl;
+        free(resolved);
+
+        Sys_Printf("Streaming the Doom 3 demo installer from %s\n", webStream->url.c_str());
+
+        activeWebStream = webStream.get();
+        dhewm3_demo_fetch_start(webStream->url.c_str());
+    }
+    return;
+#endif
 
     if (installer == nullptr)
     {
