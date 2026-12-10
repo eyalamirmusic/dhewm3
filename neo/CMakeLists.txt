@@ -20,8 +20,14 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	set(D3_LINUX ON)
 endif()
 
-if(NOT APPLE AND NOT WIN32 AND NOT D3_LINUX)
-	message(FATAL_ERROR "This fork of dhewm3 supports macOS, Windows and Linux; there is no eacp host for this platform.")
+# The browser: Emscripten, wasm32, eacp's WebGPU host. The Sys_ layer is
+# sys/posix/ plus sys/web/, with no threads, no sockets and no dynamic libraries.
+if(EMSCRIPTEN)
+	set(D3_WEB ON)
+endif()
+
+if(NOT APPLE AND NOT WIN32 AND NOT D3_LINUX AND NOT D3_WEB)
+	message(FATAL_ERROR "This fork of dhewm3 supports macOS, Windows, Linux and the web; there is no eacp host for this platform.")
 endif()
 
 if(APPLE)
@@ -52,6 +58,13 @@ if(NOT MSVC)
 		message(STATUS "UBSAN requires linking the gamecode into the executable, enabling HARDLINK_GAME")
 		set(HARDLINK_GAME ON)
 	endif()
+endif()
+
+# A page loads no dynamic libraries, so the game code is compiled into the
+# executable - and only the base game, which is also what the demo runs.
+if(D3_WEB)
+	set(HARDLINK_GAME ON)
+	set(D3XP OFF)
 endif()
 
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
@@ -267,6 +280,8 @@ if(APPLE)
 	add_compile_definitions(MACOS_X=1)
 elseif(D3_LINUX)
 	set(os "linux")
+elseif(D3_WEB)
+	set(os "web")
 else()
 	set(os "windows")
 	# Windows 10 and up. Doom 3 asked for 0x0501 (XP) and upstream dhewm3 kept
@@ -379,8 +394,9 @@ always_optimize_sourcefile(renderer/stblib_impls.c)
 
 # eacp's Linux image codec carries stb_image and stb_image_write with external
 # linkage, so on Linux the engine uses those instead of compiling its own (the
-# comment at the top of stblib_impls.c says why that is safe).
-if(D3_LINUX)
+# comment at the top of stblib_impls.c says why that is safe). The web build
+# uses the same codec.
+if(D3_LINUX OR D3_WEB)
 	set_source_files_properties(renderer/stblib_impls.c PROPERTIES COMPILE_DEFINITIONS D3_STB_FROM_EACP)
 endif()
 
@@ -844,6 +860,14 @@ elseif(D3_LINUX)
 		sys/posix/posix_net.cpp
 		sys/posix/posix_main.cpp
 	)
+elseif(D3_WEB)
+	# A page opens no socket of its own, so the network layer is a stub that
+	# reports no network rather than posix_net.cpp.
+	list(APPEND src_sys
+		sys/web/web_main.cpp
+		sys/web/web_net.cpp
+		sys/posix/posix_main.cpp
+	)
 else()
 	list(APPEND src_sys
 		sys/win32/win_local.h
@@ -873,16 +897,27 @@ if(DHEWM3_BUILD_REVERB_TEST)
 	set_target_properties(reverbtest PROPERTIES CXX_STANDARD 20)
 endif()
 
+# The hardlinked game is an object library rather than more sources of dhewm3:
+# the executable is C++20 (below) and the game code is not - it has variables
+# named `requires` - so it keeps the directory's C++11, as the game libraries
+# do. Objects rather than a static library, because most of the game's classes
+# are reached only through the static constructors that register them by name,
+# which an archive member nothing references would lose.
 if(HARDLINK_GAME)
 	if(BASE)
 		if(D3XP)
 			message(WARNING "HARDLINK_GAME can only link one game - building base, not d3xp (disable BASE for a d3xp build)")
 		endif()
-		list(APPEND src_core ${src_game})
+		add_library(hardlinked_game OBJECT ${src_game})
 		set(hardlinked_game_dir "game")
 	elseif(D3XP)
-		list(APPEND src_core ${src_d3xp})
+		add_library(hardlinked_game OBJECT ${src_d3xp})
+		target_compile_definitions(hardlinked_game PRIVATE _D3XP CTF)
 		set(hardlinked_game_dir "d3xp")
+	endif()
+	if(TARGET hardlinked_game)
+		target_include_directories(hardlinked_game PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/${hardlinked_game_dir}")
+		target_link_libraries(hardlinked_game PRIVATE idlib)
 	endif()
 endif()
 
@@ -948,6 +983,50 @@ if(CORE)
 		# separate libdl before it) and the threads sys/threads.cpp starts.
 		find_package(Threads REQUIRED)
 		target_link_libraries(dhewm3 PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+	elseif(D3_WEB)
+		# eacp's link options for a page (a growable memory, a runtime that
+		# exits with Apps::quit, the uncaught-exception hook) and its page,
+		# dhewm3.html, beside the .js and the .wasm (eacp's Docs/Web.md).
+		eacp_web_executable(dhewm3 NO_GALLERY DESCRIPTION "Doom 3, in the browser")
+
+		# After eacp's, so these win where they overlap (its stack is 1 MB).
+		# Doom 3 puts whole vertex arrays on the stack with alloca(), and the
+		# desktop builds give it 8 MB for that reason; wasm32 can address 4 GB,
+		# which a level plus the 460 MB demo pk4 in the in-memory file system
+		# needs a good part of.
+		target_link_options(dhewm3 PRIVATE
+			-sSTACK_SIZE=8MB
+			-sINITIAL_MEMORY=256MB
+			-sMAXIMUM_MEMORY=4GB
+			"SHELL:--js-library \"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/DemoFetch.js\"")
+		set_property(TARGET dhewm3 APPEND PROPERTY
+			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/DemoFetch.js")
+
+		# Where the page streams the demo installer from. Its own host sends no
+		# CORS headers, so this is a relay that does: tools/web-proxy/ is a
+		# Cloudflare Worker for exactly that file. The page can override it at
+		# run time (?demoUrl=... or Module.dhewm3DemoUrl, sys/web/DemoFetch.js).
+		set(DHEWM3_WEB_DEMO_URL "https://dhewm3-demo-proxy.YOUR-ACCOUNT.workers.dev/" CACHE STRING
+			"The URL the web build fetches the Doom 3 demo installer from (a CORS relay, see tools/web-proxy)")
+		set_property(SOURCE sys/eacp/DemoData.cpp APPEND PROPERTY
+			COMPILE_DEFINITIONS "DHEWM3_WEB_DEMO_URL=\"${DHEWM3_WEB_DEMO_URL}\"")
+
+		# The site: <build>/site holds exactly what a static host serves -
+		# index.html (ours, sys/web/index.html: the click to play, the loading
+		# bar, the WebGPU check; eacp's generic dhewm3.html stays behind in the
+		# build tree), dhewm3.js and dhewm3.wasm. .github/workflows/pages.yml
+		# deploys that folder.
+		set(web_site_dir "${CMAKE_BINARY_DIR}/site")
+		add_custom_command(TARGET dhewm3 POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E make_directory "${web_site_dir}"
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different
+				"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/index.html"
+				"$<TARGET_FILE:dhewm3>"
+				"$<TARGET_FILE_DIR:dhewm3>/$<TARGET_FILE_BASE_NAME:dhewm3>.wasm"
+				"${web_site_dir}"
+			VERBATIM)
+		set_property(TARGET dhewm3 APPEND PROPERTY
+			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/index.html")
 	else()
 		# What sys/win32/ needs and eacp does not already bring: the sockets and
 		# the adapter table for win_net.cpp, the shell for Sys_GetPath's
@@ -965,6 +1044,7 @@ if(CORE)
 	# left to choose and step 5 deleted the last two blocks it guarded.
 	if(HARDLINK_GAME)
 		target_include_directories(dhewm3 PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/${hardlinked_game_dir}")
+		target_link_libraries(dhewm3 PRIVATE hardlinked_game)
 	else()
 		target_compile_definitions(dhewm3 PRIVATE __DOOM_DLL__)
 	endif()

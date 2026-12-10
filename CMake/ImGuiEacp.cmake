@@ -83,10 +83,11 @@ endfunction()
 
 imgui_eacp_track_branch("${IMGUI_EACP_GIT_TAG}")
 
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux" OR EMSCRIPTEN)
 	# imgui-eacp's root CMakeLists stops the configure on anything that is not
 	# Apple or Windows, from when eacp's GPU module was not built on Linux. It is
-	# now (Vulkan), and the library itself is portable - the one platform #if in
+	# now (Vulkan on Linux, WebGPU in the browser), and the library itself is
+	# portable - the one platform #if in
 	# it is a font path that already has a fallback - so until that guard admits
 	# Linux, do on Linux what its root does after the guard: answer its two
 	# find_packages (with this directory's modules, as above), define the

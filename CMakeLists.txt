@@ -15,6 +15,25 @@ project(dhewm3
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/CMake")
 
+# The browser build (Emscripten, wasm32, WebGPU). eacp's CMake/Web.cmake turns on
+# wasm's own exceptions for eacp's directory, but every object in a web link has
+# to agree on the exception model, so it is set here, before any dependency or
+# target exists, for the whole tree. The web host itself is neo/sys/web/.
+if(EMSCRIPTEN)
+	add_compile_options(-fwasm-exceptions)
+	add_link_options(-fwasm-exceptions)
+
+	# Nothing here uses C++20 modules, and the scan for them runs without the
+	# include paths Emscripten's ports (--use-port=emdawnwebgpu) add at compile
+	# time, so it fails on eacp's WebGPU headers. eacp turns it off itself
+	# when it is the top-level project.
+	set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+	# The engine's wasm is tens of megabytes: keep it beside the .js rather
+	# than embedded in it, so the browser can compile it while it streams.
+	set(EACP_WEB_SINGLE_FILE OFF CACHE BOOL "Embed each web app's wasm in its .js, for file://")
+endif()
+
 include(Eacp)
 
 # After Eacp, and not only because it depends on it: its find_package(EACP) has
