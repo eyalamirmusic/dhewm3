@@ -31,6 +31,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "framework/KeyInput.h"
 
 #include "framework/EventLoop.h"
+#include "framework/QuickStart.h"
 
 idCVar idEventLoop::com_journal( "com_journal", "0", CVAR_INIT|CVAR_SYSTEM, "1 = record journal, 2 = play back journal", 0, 2, idCmdSystem::ArgCompletion_Integer<0,2> );
 
@@ -150,6 +151,15 @@ idEventLoop::ProcessEvent
 =================
 */
 void idEventLoop::ProcessEvent( sysEvent_t ev ) {
+	// the Quick Start hotkey is the engine's own, ahead of the console, the
+	// menus and the key bindings, and is not tracked as held either
+	if ( ev.evType == SE_KEY && QuickStart::HandleKeyEvent( ev.evValue, ev.evValue2 != 0 ) ) {
+		if ( ev.evPtr ) {
+			Mem_Free( ev.evPtr );
+		}
+		return;
+	}
+
 	// track key up / down states
 	if ( ev.evType == SE_KEY ) {
 		idKeyInput::PreliminaryKeyEvent( ev.evValue, ( ev.evValue2 != 0 ) );

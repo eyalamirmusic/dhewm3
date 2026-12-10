@@ -24,6 +24,7 @@ gets an event - and it is the same file on any host that grows the two backends.
 
 #include "framework/Common.h"
 #include "framework/KeyInput.h"
+#include "framework/QuickStart.h"
 #include "framework/Session_local.h" // sessLocal.GetActiveMenu()
 #include "renderer/RenderBackend.h" // renderBackend->DrawImGui()
 #include "renderer/tr_local.h" // glconfig
@@ -300,6 +301,10 @@ void NewFrame()
 		return;
 	}
 
+	// before the "all windows closed" early-out below: this is where it may
+	// decide to open its window at the startup main menu
+	QuickStart::Frame();
+
 	// it can happen that NewFrame() is called without EndFrame() having been called
 	// after the last NewFrame() call, for example when D3Radiant is active and in
 	// idSessionLocal::UpdateScreen() Sys_IsWindowVisible() returns false.
@@ -349,6 +354,10 @@ void NewFrame()
 
 	if (openImguiWindows & D3_ImGuiWin_Settings) {
 		Com_DrawDhewm3SettingsMenu();
+	}
+
+	if (openImguiWindows & D3_ImGuiWin_QuickStart) {
+		QuickStart::Draw();
 	}
 
 	if (openImguiWindows & D3_ImGuiWin_Demo) {

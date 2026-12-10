@@ -34,6 +34,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "framework/async/AsyncNetwork.h"
 
 #include "framework/UsercmdGen.h"
+#include "framework/QuickStart.h"
 
 /*
 ================
@@ -1197,6 +1198,12 @@ Handles async mouse/keyboard button actions
 ===================
 */
 void idUsercmdGenLocal::Key( int keyNum, bool down ) {
+
+	// the Quick Start hotkey is the engine's (framework/QuickStart.cpp), never
+	// a usercmd button, whatever it is bound to
+	if ( keyNum == QuickStart::HotKey() ) {
+		return;
+	}
 
 	// Sanity check, sometimes we get double message :(
 	if ( keyState[ keyNum ] == down ) {
