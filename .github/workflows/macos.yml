@@ -19,25 +19,12 @@ jobs:
     steps:
     - name: Check out repository code
       uses: actions/checkout@v6
-    - name: Build universal openal-soft
-      # Homebrew only ships single-architecture libraries, so a universal dhewm3
-      # needs universal builds of its dependencies. SDL3 was built here too until
-      # step 5 stopped linking it.
-      run: |
-        set -e
-        mkdir -p deps && cd deps
-        git clone --depth 1 -b 1.25.2 https://github.com/kcat/openal-soft.git openal
-        cmake -S openal -B build-openal \
-          -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-          -DCMAKE_INSTALL_PREFIX="$PWD/prefix" \
-          -DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew \
-          -DALSOFT_EXAMPLES=OFF -DALSOFT_UTILS=OFF
-        cmake --build build-openal --parallel
-        cmake --install build-openal
     - name: Build
+      # The default sound backend is MakeASound, which neither needs nor links
+      # OpenAL, so no openal-soft is built here any more (SDL3 went the same way
+      # earlier). Building the OpenAL backend or reverbtest would need one again.
       run: |
-        cmake -B build -DCMAKE_PREFIX_PATH="$PWD/deps/prefix"
+        cmake -B build
         cmake --build build --parallel
     - name: Create testbuild package
       run: |
@@ -49,8 +36,6 @@ jobs:
         # Copy release assets
         cp -r build/neo/dhewm3.app publish/$PKGDIR/
         cp build/neo/base.dylib build/neo/d3xp.dylib publish/$PKGDIR/
-        # Copy the OpenAL the game was linked against
-        cp deps/prefix/lib/libopenal.*.dylib publish/$PKGDIR/
         # Copy misc assets
         cp base/gamepad.cfg publish/$PKGDIR/base/
         cp base/gamepad-d3xp.cfg publish/$PKGDIR/d3xp/
