@@ -1,0 +1,7 @@
+# The Cloudflare Worker that relays the Doom 3 demo installer to the web build
+# with CORS headers (worker.js, README.md). `npx wrangler deploy` asks which
+# account to use, so none is written here.
+name = "dhewm3-demo-proxy"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
