@@ -42,6 +42,7 @@ option(BASE				"Build the base game code (Doom 3)" ON)
 option(D3XP				"Build the d3xp game code (Resurrection of Evil)" ON)
 option(HARDLINK_GAME	"Compile the game code into the executable instead of separate game libraries" OFF)
 option(REPRODUCIBLE_BUILD "Replace __DATE__ and __TIME__ with hardcoded values for reproducible builds" OFF)
+option(DHEWM3_BUILD_REVERB_TEST "Build reverbtest, which compares the software reverb with OpenAL Soft's" OFF)
 
 if(NOT MSVC)
 	option(ASAN			"Enable the Address Sanitizer" OFF)
@@ -69,7 +70,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Homebrew's on macOS, fetched and built on Windows - ../CMake/OpenALSoft.cmake
 # says why the two differ. Either way this defines OpenAL::OpenAL.
-include(OpenALSoft)
+# DHEWM3_SOUND_BACKEND (top-level CMakeLists.txt) decides who needs it: the game
+# with the OpenAL backend; with the MakeASound backend only reverbtest, which
+# measures the software reverb against OpenAL Soft's and is off by default.
+if(DHEWM3_SOUND_BACKEND STREQUAL "OpenAL" OR DHEWM3_BUILD_REVERB_TEST)
+	include(OpenALSoft)
+endif()
 
 find_package(CURL)
 if(CURL_FOUND)
@@ -107,7 +113,7 @@ function(check_universal_dependency target)
 	endforeach()
 endfunction()
 
-if(APPLE)
+if(APPLE AND DHEWM3_SOUND_BACKEND STREQUAL "OpenAL")
 	check_universal_dependency(OpenAL::OpenAL)
 endif()
 
@@ -482,6 +488,7 @@ set(src_snd
 	sound/snd_decoder.cpp
 	sound/snd_efxfile.cpp
 	sound/snd_emitter.cpp
+	sound/snd_reverb.cpp
 	sound/snd_shader.cpp
 	sound/snd_system.cpp
 	sound/snd_wavefile.cpp
@@ -490,7 +497,22 @@ set(src_snd
 	sound/stbvorbis_impl.c
 )
 
+# The MakeASound backend: Doom 3's software mixer (snd_mixer.cpp) and the
+# output that hands its blocks to MakeASound (snd_makeasound.cpp, the only file
+# that includes it). D3_SOUND_SOFTWARE_MIXER, set on the dhewm3 target below,
+# compiles the OpenAL code out of the rest.
+if(DHEWM3_SOUND_BACKEND STREQUAL "MakeASound")
+	list(APPEND src_snd
+		sound/snd_mixer.cpp
+		sound/snd_makeasound.cpp
+	)
+	# mixing every channel runs on every tic; keep it fast in debug builds too
+	always_optimize_sourcefile(sound/snd_mixer.cpp)
+endif()
+
 always_optimize_sourcefile(sound/stbvorbis_impl.c)
+# The reverb runs per sample in the mixer; keep it fast in debug builds too.
+always_optimize_sourcefile(sound/snd_reverb.cpp)
 
 add_globbed_headers(src_snd "sound")
 
@@ -839,6 +861,18 @@ add_library(idlib STATIC ${src_idlib})
 set_target_properties(idlib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} PREFIX neo FILES ${src_idlib})
 
+# Offline comparison of idReverb (sound/snd_reverb.cpp, the software EAX reverb)
+# against OpenAL Soft's EAX reverb on a loopback device: renders impulse
+# responses of a set of presets through both and prints decay times, levels and
+# stereo width side by side. snd_reverb.cpp has no engine dependencies, so the
+# tool is just the two files and OpenAL - found above for this target alone when
+# the game itself uses the MakeASound backend.
+if(DHEWM3_BUILD_REVERB_TEST)
+	add_executable(reverbtest sound/snd_reverb_test.cpp sound/snd_reverb.cpp)
+	target_link_libraries(reverbtest PRIVATE OpenAL::OpenAL)
+	set_target_properties(reverbtest PROPERTIES CXX_STANDARD 20)
+endif()
+
 if(HARDLINK_GAME)
 	if(BASE)
 		if(D3XP)
@@ -884,7 +918,15 @@ if(CORE)
 	# minizip's inflate and stb_image_write's deflate, and eacp-core carries
 	# another for its Zip module - which OnlineResource reaches, so the two
 	# would each define the whole zlib API in one executable. One copy it is.
-	target_link_libraries(dhewm3 PRIVATE idlib eacp-gpu eacp-sprites eacp-text eacp-network miniz imgui-eacp OpenAL::OpenAL)
+	target_link_libraries(dhewm3 PRIVATE idlib eacp-gpu eacp-sprites eacp-text eacp-network miniz imgui-eacp)
+
+	# the sound backend (DHEWM3_SOUND_BACKEND, top-level CMakeLists.txt)
+	if(DHEWM3_SOUND_BACKEND STREQUAL "MakeASound")
+		target_link_libraries(dhewm3 PRIVATE MakeASound)
+		target_compile_definitions(dhewm3 PRIVATE D3_SOUND_SOFTWARE_MIXER)
+	else()
+		target_link_libraries(dhewm3 PRIVATE OpenAL::OpenAL)
+	endif()
 
 	if(APPLE)
 		target_link_libraries(dhewm3 PRIVATE "-framework Cocoa")
@@ -948,6 +990,10 @@ if(CORE)
 		list(FILTER eacp_host_sources INCLUDE REGEX "^sys/eacp/|_Eacp\\.")
 		list(FILTER eacp_host_sources INCLUDE REGEX "\\.(cpp|mm)$")
 		set_property(SOURCE ${eacp_host_sources} APPEND PROPERTY COMPILE_OPTIONS -fno-finite-math-only)
+		# MakeASound's headers are eacp's too
+		if(DHEWM3_SOUND_BACKEND STREQUAL "MakeASound")
+			set_property(SOURCE sound/snd_makeasound.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-finite-math-only)
+		endif()
 	endif()
 
 	if(APPLE)
@@ -979,7 +1025,7 @@ if(CORE)
 	# openal-soft is fetched and built on Windows (../CMake/OpenALSoft.cmake), so
 	# its DLL is somewhere under _deps rather than on the loader's search path.
 	# Put it next to the executable, which is also where the game libraries land.
-	if(WIN32 AND TARGET OpenAL)
+	if(WIN32 AND TARGET OpenAL AND DHEWM3_SOUND_BACKEND STREQUAL "OpenAL")
 		add_custom_command(TARGET dhewm3 POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different
 				"$<TARGET_FILE:OpenAL>" "$<TARGET_FILE_DIR:dhewm3>"

@@ -49,6 +49,12 @@ void idSoundWorldLocal::Init( idRenderWorld *renderWorld ) {
 	listenerArea = 0;
 	listenerAreaName = "Undefined";
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	listenerEffect = NULL;
+	listenerEffectGeneration = -1;
+	listenerEffectArea = -2;
+	listenerEffectAreaName = "";
+#else
 	if (idSoundSystemLocal::useEFXReverb) {
 		if (!soundSystemLocal.alIsAuxiliaryEffectSlot(listenerSlot)) {
 			alGetError();
@@ -98,6 +104,7 @@ void idSoundWorldLocal::Init( idRenderWorld *renderWorld ) {
 			soundSystemLocal.alAuxiliaryEffectSlotf(listenerSlot, AL_EFFECTSLOT_GAIN, listenerSlotReverbGain);
 		}
 	}
+#endif
 
 	gameMsec = 0;
 	game44kHz = 0;
@@ -130,10 +137,16 @@ idSoundWorldLocal::idSoundWorldLocal
 ===============
 */
 idSoundWorldLocal::idSoundWorldLocal() {
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	listenerEffect                = NULL;
+	listenerEffectGeneration      = -1;
+	listenerEffectArea            = -2;
+#else
 	listenerEffect                = 0;
 	listenerSlot                  = 0;
 	listenerAreFiltersInitialized = false;
 	listenerSlotReverbGain = 1.0f;
+#endif
 }
 
 /*
@@ -170,6 +183,7 @@ void idSoundWorldLocal::Shutdown() {
 		}
 	}
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	if (idSoundSystemLocal::useEFXReverb) {
 		if (soundSystemLocal.alIsAuxiliaryEffectSlot(listenerSlot)) {
 			soundSystemLocal.alAuxiliaryEffectSloti(listenerSlot, AL_EFFECTSLOT_EFFECT, AL_EFFECTSLOT_NULL);
@@ -188,6 +202,7 @@ void idSoundWorldLocal::Shutdown() {
 		}
 		listenerSlotReverbGain = 1.0f;
 	}
+#endif
 
 	localSound = NULL;
 }
@@ -482,6 +497,7 @@ float idSoundWorldLocal::CurrentShakeAmplitudeForPosition( const int time, const
 	return amp;
 }
 
+#ifndef D3_SOUND_SOFTWARE_MIXER	// the software mixer's MixLoop is in snd_mixer.cpp
 /*
 ===================
 idSoundWorldLocal::MixLoop
@@ -604,6 +620,7 @@ void idSoundWorldLocal::MixLoop( int current44kHz, int numSpeakers, float *final
 		soundSystemLocal.DoEnviroSuit( finalMixBuffer, MIXBUFFER_SAMPLES, numSpeakers );
 	}
 }
+#endif // !D3_SOUND_SOFTWARE_MIXER
 
 //==============================================================================
 
@@ -1382,12 +1399,14 @@ void idSoundWorldLocal::ReadFromSaveGame( idFile *savefile ) {
 
 			// make sure we start up the hardware voice if needed
 			chan->triggered = chan->triggerState;
+#ifndef D3_SOUND_SOFTWARE_MIXER
 			chan->openalStreamingOffset = currentSoundTime - chan->trigger44kHzTime;
 			// DG: round up openalStreamingOffset to multiple of 8, so it still has an even number
 			//  if we calculate "how many 11kHz stereo samples do we need to decode" and don't
 			//  run into a "I need one more sample apparently, so decode 0 stereo samples"
 			//  situation that could cause an endless loop.. (44kHz/11kHz = 4; *2 for stereo => 8)
 			chan->openalStreamingOffset = (chan->openalStreamingOffset+7) & ~7;
+#endif
 
 			// adjust the hardware fade time
 			if ( chan->channelFade.fadeStart44kHz != 0 ) {
@@ -1653,18 +1672,18 @@ void idSoundWorldLocal::CalcEars( int numSpeakers, idVec3 spatializedOrigin, idV
 
 /*
 ===============
-idSoundWorldLocal::AddChannelContribution
+idSoundWorldLocal::CalcChannelVolume
 
-Adds the contribution of a single sound channel to finalMixBuffer
-this is called from the async thread
+The part of mixing a channel that both backends share: works out the channel's
+volume for the block starting at current44kHz (falloff, portal occlusion,
+fades, private sounds, s_volume), and whether it is spatialized and from where.
+Returns false if there is nothing to mix (no sample or shader, a muted default
+sound, or silent now and in the previous block). Sets chan->lastVolume.
 
-Mixes MIXBUFFER_SAMPLES samples starting at current44kHz sample time into
-finalMixBuffer
+(This used to be the first half of AddChannelContribution.)
 ===============
 */
-void idSoundWorldLocal::AddChannelContribution( idSoundEmitterLocal *sound, idSoundChannel *chan,
-				   int current44kHz, int numSpeakers, float *finalMixBuffer ) {
-	int j;
+bool idSoundWorldLocal::CalcChannelVolume( idSoundEmitterLocal *sound, idSoundChannel *chan, int current44kHz, channelVolume_t &cv ) {
 	float volume;
 
 	//
@@ -1678,12 +1697,12 @@ void idSoundWorldLocal::AddChannelContribution( idSoundEmitterLocal *sound, idSo
 	// fetch the actual wave file and see if it's valid
 	idSoundSample *sample = chan->leadinSample;
 	if ( sample == NULL ) {
-		return;
+		return false;
 	}
 
 	// if you don't want to hear all the beeps from missing sounds
 	if ( sample->defaultSound && !idSoundSystemLocal::s_playDefaultSound.GetBool() ) {
-		return;
+		return false;
 	}
 
 	// get the actual shader
@@ -1691,13 +1710,12 @@ void idSoundWorldLocal::AddChannelContribution( idSoundEmitterLocal *sound, idSo
 
 	// this might happen if the foreground thread just deleted the sound emitter
 	if ( !shader ) {
-		return;
+		return false;
 	}
 
 	float maxd = parms->maxDistance;
 	float mind = parms->minDistance;
 
-	int  mask = shader->speakerMask;
 	bool omni = ( parms->soundShaderFlags & SSF_OMNIDIRECTIONAL) != 0;
 	bool looping = ( parms->soundShaderFlags & SSF_LOOPING ) != 0;
 	bool global = ( parms->soundShaderFlags & SSF_GLOBAL ) != 0;
@@ -1820,9 +1838,55 @@ void idSoundWorldLocal::AddChannelContribution( idSoundEmitterLocal *sound, idSo
 	// do we have anything to add?
 	//
 	if ( volume < SND_EPSILON && chan->lastVolume < SND_EPSILON ) {
-		return;
+		return false;
 	}
 	chan->lastVolume = volume;
+
+	cv.sample = sample;
+	cv.volume = volume;
+	cv.spatialize = spatialize;
+	cv.originInMeters = spatializedOriginInMeters;
+	cv.minDistance = mind;
+	cv.maxDistance = maxd;
+	cv.omni = omni;
+	cv.looping = looping;
+	cv.global = global;
+	return true;
+}
+
+#ifndef D3_SOUND_SOFTWARE_MIXER	// the software mixer's is in snd_mixer.cpp
+/*
+===============
+idSoundWorldLocal::AddChannelContribution
+
+Adds the contribution of a single sound channel to finalMixBuffer
+this is called from the async thread
+
+Mixes MIXBUFFER_SAMPLES samples starting at current44kHz sample time into
+finalMixBuffer
+===============
+*/
+void idSoundWorldLocal::AddChannelContribution( idSoundEmitterLocal *sound, idSoundChannel *chan,
+				   int current44kHz, int numSpeakers, float *finalMixBuffer ) {
+	int j;
+
+	channelVolume_t cv;
+	if ( !CalcChannelVolume( sound, chan, current44kHz, cv ) ) {
+		return;
+	}
+
+	soundShaderParms_t *parms = &chan->parms;
+	idSoundSample *sample = cv.sample;
+	const idSoundShader *shader = chan->soundShader;
+	float maxd = cv.maxDistance;
+	float mind = cv.minDistance;
+	int  mask = shader->speakerMask;
+	bool omni = cv.omni;
+	bool looping = cv.looping;
+	bool global = cv.global;
+	float volume = cv.volume;
+	float spatialize = cv.spatialize;
+	idVec3 spatializedOriginInMeters = cv.originInMeters;
 
 	//
 	// fetch the sound from the cache as 44kHz, 16 bit samples
@@ -2038,6 +2102,7 @@ void idSoundWorldLocal::AddChannelContribution( idSoundEmitterLocal *sound, idSo
 	soundSystemLocal.soundStats.activeSounds++;
 
 }
+#endif // !D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===============

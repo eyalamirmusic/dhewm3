@@ -18,6 +18,9 @@
 
 #include "renderer/tr_local.h" // render cvars
 #include "sound/snd_local.h" // sound cvars
+#ifdef D3_SOUND_SOFTWARE_MIXER
+#include "sound/snd_output.h" // the device list
+#endif
 
 extern const char* D3_GetGamepadStartButtonName();
 
@@ -2073,6 +2076,144 @@ static idStrList alDevices;
 static int selAlDevice = 0;
 static float audioMenuItemOffset = 0.0f;
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+
+// the software mixer (DHEWM3_SOUND_BACKEND=MakeASound): the devices come from
+// idSoundOutput, and there are no OpenAL settings (output limiter, HRTF)
+
+static void InitAudioOptionsMenu()
+{
+	alDevices.SetNum( 0, false );
+	selAlDevice = 0; // default device (another one might be set in loop below)
+
+	const char* device = idSoundSystemLocal::s_device.GetString();
+	if ( *device == '\0' || idStr::Cmp( device, "default" ) == 0 ) {
+		device = nullptr;
+	}
+
+	alDevices.Append( idStr( "(System's default sound device)" ) );
+
+	idSoundOutput* output = soundSystemLocal.output;
+	if ( output != nullptr ) {
+		output->EnumerateDevices();
+		for ( int i = 0; i < output->NumDevices(); i++ ) {
+			const char* name = output->DeviceNameAt( i );
+			if ( device && !idStr::Icmp( name, device ) ) {
+				selAlDevice = alDevices.Num();
+			}
+			alDevices.Append( idStr( name ) );
+		}
+	}
+
+	audioMenuItemOffset = ImGui::CalcTextSize( "Strength of EFX Reverb Effects (?)" ).x;
+	audioMenuItemOffset += ImGui::GetStyle().ItemSpacing.x;
+}
+
+static void DrawAudioOptionsMenu()
+{
+	float itemWidth = ImGui::GetContentRegionAvail().x - audioMenuItemOffset;
+	ImGui::PushItemWidth( itemWidth );
+
+	idSoundOutput* output = soundSystemLocal.output;
+
+	if ( output == nullptr || !output->IsOpen() ) {
+		if ( soundSystemLocal.s_noSound.GetBool() ) {
+			ImGui::TextDisabled( "Sound is disabled with s_noSound, so there's nothing to show here!" );
+		} else {
+			ImGui::TextDisabled( "!!! No sound device is opened, so there is no sound !!!" );
+		}
+		return;
+	}
+
+	ImGui::SeparatorText( "Settings that require restarting the sound system" );
+
+	if ( ImGui::Combo( "Sound Device", &selAlDevice, [](void* data, int idx) -> const char* {
+			const idStrList& devs = *static_cast< const idStrList* >(data);
+			return devs[idx].c_str();
+		}, &alDevices, alDevices.Num() ) )
+	{
+		if ( selAlDevice == 0 ) {
+			idSoundSystemLocal::s_device.SetString( "default" );
+		} else {
+			idSoundSystemLocal::s_device.SetString( alDevices[selAlDevice] );
+		}
+		D3::ImGuiHooks::ShowWarningOverlay( "Changing the sound device takes effect after s_restart or restarting dhewm3!" );
+	}
+	AddTooltip( "s_device" );
+
+	bool useReverb = idSoundSystemLocal::s_useEAXReverb.GetBool();
+	if ( ImGui::Checkbox( "Use EAX/EFX Reverb Effects", &useReverb ) ) {
+		idSoundSystemLocal::s_useEAXReverb.SetBool( useReverb );
+		if ( useReverb != idSoundSystemLocal::useEFXReverb ) {
+			D3::ImGuiHooks::ShowWarningOverlay( "Enabling/disabling EFX only takes effect after restarting dhewm3!" );
+		}
+	}
+	AddTooltip( "s_useEAXReverb" );
+
+	ImGui::SeparatorText( "Settings that take effect immediately" );
+
+	float vol = idSoundSystemLocal::s_volume.GetFloat(); // cvar is called s_volume_dB
+	if ( vol == 0.0f && signbit(vol) != 0 ) {
+		vol = 0.0f; // turn -0.0 into 0.0
+	}
+	if ( ImGui::SliderFloat( "Volume", &vol, -40, 10, "%.1f" ) ) {
+		idSoundSystemLocal::s_volume.SetFloat( vol );
+	}
+	AddTooltip( "s_volume_dB" );
+	AddDescrTooltip( "The game's main volume in dB. 0 is the regular maximum volume" );
+
+	bool scaleDownAndClamp = idSoundSystemLocal::s_scaleDownAndClamp.GetBool();
+	if ( ImGui::Checkbox( "Scale down and clamp all sound volumes", &scaleDownAndClamp ) ) {
+		idSoundSystemLocal::s_scaleDownAndClamp.SetBool( scaleDownAndClamp );
+	}
+	AddCVarOptionTooltips( idSoundSystemLocal::s_scaleDownAndClamp );
+
+	if ( idSoundSystemLocal::useEFXReverb ) {
+		float reverbGain = idSoundSystemLocal::s_alReverbGain.GetFloat();
+		if ( ImGui::SliderFloat( "Strength of EFX Reverb Effects", &reverbGain, 0, 1,
+				"%.2f", ImGuiSliderFlags_AlwaysClamp ) )
+		{
+			idSoundSystemLocal::s_alReverbGain.SetFloat( reverbGain );
+		}
+		AddTooltip( "s_alReverbGain" );
+		AddDescrTooltip( "the default value is 0.5" );
+	} else {
+		ImGui::BeginDisabled();
+		float f = 0.0f;
+		ImGui::SliderFloat( "Strength of EFX Reverb Effects", &f, 0, 1, "Disabled" );
+		AddTooltip( "EFX reverb effects are currently disabled" );
+		ImGui::EndDisabled();
+	}
+
+	bool playDefaultSound = idSoundSystemLocal::s_playDefaultSound.GetBool();
+	if ( ImGui::Checkbox( "Play default beep for missing sounds", &playDefaultSound ) ) {
+		idSoundSystemLocal::s_playDefaultSound.SetBool( playDefaultSound );
+	}
+	AddCVarOptionTooltips( idSoundSystemLocal::s_playDefaultSound );
+
+	ImGui::Separator();
+
+	if ( ImGui::TreeNode("Sound Output Info") ) {
+		ImGui::BeginDisabled();
+
+		ImGui::Text( "Software mixer at 44100 Hz, output through MakeASound (%s)", output->BackendName() );
+		ImGui::Text( "Current playback device: %s", output->DeviceName() );
+		ImGui::Text( "Default playback device: %s", output->DefaultDeviceName() );
+		ImGui::Text( "Device's samplerate: %dHz%s, %d channels", output->DeviceSampleRate(),
+		             output->IsResampling() ? " (resampled by dhewm3)" : "", output->NumChannels() );
+		ImGui::Text( "Block size: %d frames, device latency: %d frames, mixing %d ms ahead",
+		             output->DeviceBlockSize(), output->LatencyFrames(), idSoundSystemLocal::s_mixAhead.GetInteger() );
+		ImGui::Text( "Underruns: %d, dropped frames: %d", output->UnderrunCount(), output->DroppedFrames() );
+
+		ImGui::EndDisabled();
+		ImGui::TreePop();
+	} else {
+		AddTooltip( "Click to show information about the current sound device" );
+	}
+}
+
+#else // !D3_SOUND_SOFTWARE_MIXER
+
 static void InitAudioOptionsMenu()
 {
 	alDevices.SetNum( 0, false );
@@ -2320,6 +2461,8 @@ static void DrawAudioOptionsMenu()
 		AddTooltip( "Click to show information about the current OpenAL device" );
 	}
 }
+
+#endif // D3_SOUND_SOFTWARE_MIXER
 
 static CVarOption gameOptions[] = {
 	CVarOption( "Movement and Weapons" ),

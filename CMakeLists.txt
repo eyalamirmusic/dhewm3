@@ -22,4 +22,21 @@ include(Eacp)
 # copy of eacp under a different CPM name.
 include(ImGuiEacp)
 
+# The sound backend. MakeASound is Doom 3's own software mixer (revived) with a
+# software EAX reverb, played through MakeASound's device I/O; OpenAL is OpenAL
+# Soft doing the mixing, spatialization (with HRTF) and EFX reverb. A build has
+# exactly one of them, and the MakeASound one neither needs nor links OpenAL.
+set(DHEWM3_SOUND_BACKEND "MakeASound" CACHE STRING "The sound backend: MakeASound (software mixer) or OpenAL")
+set_property(CACHE DHEWM3_SOUND_BACKEND PROPERTY STRINGS MakeASound OpenAL)
+if(NOT DHEWM3_SOUND_BACKEND MATCHES "^(MakeASound|OpenAL)$")
+	message(FATAL_ERROR "DHEWM3_SOUND_BACKEND is '${DHEWM3_SOUND_BACKEND}'; use MakeASound or OpenAL")
+endif()
+message(STATUS "Sound backend: ${DHEWM3_SOUND_BACKEND}")
+
+# Here rather than in neo/, like eacp, so it is configured with its own flags and
+# not with the Doom 3 code's warning and floating point options.
+if(DHEWM3_SOUND_BACKEND STREQUAL "MakeASound")
+	include(MakeASound)
+endif()
+
 add_subdirectory(neo)

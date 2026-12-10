@@ -29,6 +29,22 @@ If you have questions concerning this license or the applicable additional terms
 #ifndef __SND_LOCAL_H__
 #define __SND_LOCAL_H__
 
+/*
+	Two sound backends, chosen at configure time (DHEWM3_SOUND_BACKEND):
+
+	OpenAL       every channel drives an OpenAL source; OpenAL Soft mixes,
+	             spatializes (optionally with HRTF) and applies EFX reverb.
+
+	MakeASound   D3_SOUND_SOFTWARE_MIXER is defined. Doom 3's own software
+	             mixer (snd_mixer.cpp) mixes every channel into 44.1 kHz
+	             blocks, a software EAX reverb (snd_reverb.cpp) replaces EFX,
+	             and the blocks go to the device through idSoundOutput
+	             (snd_output.h, implemented on MakeASound in snd_makeasound.cpp).
+	             No OpenAL header is included and nothing links OpenAL.
+*/
+
+#ifndef D3_SOUND_SOFTWARE_MIXER
+
 #ifdef ID_DEDICATED
 // stub-only mode: AL_API and ALC_API shouldn't refer to any dll-stuff
 // because the implemenations are in openal_stub.cpp
@@ -80,6 +96,14 @@ If you have questions concerning this license or the applicable additional terms
   #define ALC_SOFT_output_limiter
   #define ALC_OUTPUT_LIMITER_SOFT                  0x199A
 #endif
+
+#else // D3_SOUND_SOFTWARE_MIXER
+
+#include "sound/snd_reverb.h"
+
+class idSoundOutput;
+
+#endif // D3_SOUND_SOFTWARE_MIXER
 
 #include "framework/UsercmdGen.h"
 #include "sound/efxlib.h"
@@ -313,7 +337,7 @@ protected:
 
 public:
 						SoundFX()										{ channel = 0; buffer = NULL; initialized = false; maxlen = 0; memset( continuitySamples, 0, sizeof( float ) * 4 ); };
-	virtual				~SoundFX()										{ if ( buffer ) delete buffer; };
+	virtual				~SoundFX()										{ if ( buffer ) delete[] buffer; };
 
 	virtual void		Initialize()									{ };
 	virtual void		ProcessSample( float* in, float* out ) = 0;
@@ -413,7 +437,11 @@ public:
 	void				Start( void );
 	void				Stop( void );
 	void				GatherChannelSamples( int sampleOffset44k, int sampleCount44k, float *dest ) const;
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	void				ALStop( void );			// free OpenAL resources if any
+#else
+	void				ALStop( void ) {}		// the software mixer holds no per-channel device resources
+#endif
 
 	bool				triggerState;
 	int					trigger44kHzTime;		// hardware time sample the channel started
@@ -427,11 +455,15 @@ public:
 	float				lastVolume;				// last calculated volume based on distance
 	float				lastV[6];				// last calculated volume for each speaker, so we can smoothly fade
 	idSoundFade			channelFade;
-	bool				triggered;
+	bool				triggered;				// (re)started since it was last mixed
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	ALuint				openalSource;
 	ALuint				openalStreamingOffset;
 	ALuint				openalStreamingBuffer[3];
 	ALuint				lastopenalStreamingBuffer[3];
+#else
+	float				lastReverbSend;			// reverb send gain of the last mixed block, for ramping
+#endif
 	bool				stopped;
 
 	bool				paused;					// DG: currently paused, but generally still playing - for when menu is open etc
@@ -556,6 +588,20 @@ typedef struct soundPortalTrace_s {
 	const struct soundPortalTrace_s	*prevStack;
 } soundPortalTrace_t;
 
+// what idSoundWorldLocal::CalcChannelVolume works out for one channel and one
+// mix block, shared by both backends' AddChannelContribution
+typedef struct {
+	idSoundSample *		sample;			// the leadin sample
+	float				volume;			// linear, after falloff, fades, privacy and s_volume
+	float				spatialize;		// 1, or less inside minDistance
+	idVec3				originInMeters;	// spatialized (or real, without occlusion) origin
+	float				minDistance;
+	float				maxDistance;	// shortened in slow motion if s_slowAttenuate
+	bool				omni;			// includes stereo samples
+	bool				looping;
+	bool				global;			// includes sounds played from the listener
+} channelVolume_t;
+
 class idSoundWorldLocal : public idSoundWorld {
 public:
 	virtual					~idSoundWorldLocal( void );
@@ -626,8 +672,15 @@ public:
 
 	idSoundEmitterLocal *	AllocLocalSoundEmitter();
 	void					CalcEars( int numSpeakers, idVec3 realOrigin, idVec3 listenerPos, idMat3 listenerAxis, float ears[6], float spatialize );
+	bool					CalcChannelVolume( idSoundEmitterLocal *sound, idSoundChannel *chan, int current44kHz, channelVolume_t &cv );
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	void					AddChannelContribution( idSoundEmitterLocal *sound, idSoundChannel *chan,
 												int current44kHz, int numSpeakers, float *finalMixBuffer );
+#else
+	void					MixChannel( idSoundEmitterLocal *sound, idSoundChannel *chan, const channelVolume_t &cv,
+										int current44kHz, int numSpeakers, float *finalMixBuffer, float reverbSendGain, bool fadeOut );
+	void					UpdateListenerReverb( void );
+#endif
 	void					MixLoop( int current44kHz, int numSpeakers, float *finalMixBuffer );
 	void					AVIUpdate( void );
 	void					ResolveOrigin( const int stackDepth, const soundPortalTrace_t *prevStack, const int soundArea, const float dist, const idVec3& soundOrigin, idSoundEmitterLocal *def );
@@ -644,11 +697,18 @@ public:
 	idVec3					listenerQU;			// position in "quake units"
 	int						listenerArea;
 	idStr					listenerAreaName;
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	ALuint					listenerEffect;
 	ALuint					listenerSlot;
 	bool					listenerAreFiltersInitialized;
 	ALuint					listenerFilters[2]; // 0 - direct; 1 - send.
 	float					listenerSlotReverbGain;
+#else
+	const idSoundEffect *	listenerEffect;			// the preset for the listener's area, NULL for none
+	int						listenerEffectGeneration;	// soundSystemLocal.efxGeneration it was found in
+	int						listenerEffectArea;		// the area (and name) it was looked up for
+	idStr					listenerEffectAreaName;
+#endif
 
 	int						gameMsec;
 	int						game44kHz;
@@ -679,6 +739,7 @@ idSoundSystemLocal
 ===================================================================================
 */
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 typedef struct {
 	ALuint			handle;
 	int				startTime;
@@ -687,6 +748,7 @@ typedef struct {
 	bool			looping;
 	bool			stereo;
 } openalSource_t;
+#endif
 
 class idSoundSystemLocal : public idSoundSystem {
 public:
@@ -743,16 +805,33 @@ public:
 
 	void					DoEnviroSuit( float* samples, int numSamples, int numSpeakers );
 
-	ALuint					AllocOpenALSource( idSoundChannel *chan, bool looping, bool stereo );
-	void					FreeOpenALSource( ALuint handle );
-
 	// returns true if openalDevice is still available,
 	// otherwise it will try to recover the device and return false while it's gone
 	// (display audio sound devices sometimes disappear for a few seconds when switching resolution)
+	// (software mixer: reports device notifications; MakeASound recovers the device itself)
 	bool					CheckDeviceAndRecoverIfNeeded();
+
+#ifndef D3_SOUND_SOFTWARE_MIXER
+	ALuint					AllocOpenALSource( idSoundChannel *chan, bool looping, bool stereo );
+	void					FreeOpenALSource( ALuint handle );
+
 	// resets the OpenAL device, applying the settings of s_alHRTF and s_alOutputLimiter
 	// returns false if that failed, or the necessary OpenAL extension isn't available
 	bool					ResetALDevice();
+#else
+	// snd_mixer.cpp: the parts of Init / Shutdown / InitHW / ShutdownHW that
+	// differ from the OpenAL backend
+	void					InitMixer( void );
+	void					ShutdownMixer( void );
+	bool					OpenOutput( void );
+	void					CloseOutput( void );
+	// mixes as many blocks as the output wants, from the async tic
+	int						MixAhead( int inTime );
+	// one MIXBUFFER_SAMPLES block of the playing world into finalMixBuffer, to the output
+	void					MixBlock( int numSpeakers );
+	// mixes the reverb bus into a world's finalMixBuffer at the end of its MixLoop
+	void					ProcessReverb( float *mixBuffer, int numSpeakers );
+#endif
 
 	idSoundCache *			soundCache;
 
@@ -782,6 +861,24 @@ public:
 
 	idList<SoundFX*>		fxList;
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	idSoundOutput *			output;					// the device, see snd_output.h
+	int						nextMix44kHz;			// sound time of the next block to mix
+	int						numMixSpeakers;			// 2 or 6, what the output was opened with
+
+	idReverb				reverb;					// the listener's reverb (EAX reverb in software)
+	bool					reverbActive;			// a preset is playing; sends are mixed into reverbBus
+	const idSoundEffect *	reverbEffect;			// the preset it plays
+	int						reverbEffectGeneration;
+	float					reverbBus[MIXBUFFER_SAMPLES];	// mono send bus, cleared every block
+	float					reverbOut[2][MIXBUFFER_SAMPLES];
+	int						efxGeneration;			// bumped whenever EFXDatabase changes
+
+	static idCVar			s_mixAhead;
+	static idCVar			s_maxVoices;
+	static idCVar			s_deviceSampleRate;
+	static idCVar			s_deviceBlockSize;
+#else
 	ALCdevice				*openalDevice;
 	ALCcontext				*openalContext;
 	ALsizei					openalSourceCount;
@@ -803,6 +900,7 @@ public:
 	LPALISAUXILIARYEFFECTSLOT		alIsAuxiliaryEffectSlot;
 	LPALAUXILIARYEFFECTSLOTI		alAuxiliaryEffectSloti;
 	LPALAUXILIARYEFFECTSLOTF		alAuxiliaryEffectSlotf;
+#endif
 
 	idEFXFile				EFXDatabase;
 	bool					efxloaded;
@@ -818,7 +916,9 @@ public:
 	static bool				alOutputModeAvailable;    // needs ALC_SOFT_output_mode
 
 	// DG: for CheckDeviceAndRecoverIfNeeded()
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	LPALCRESETDEVICESOFT	alcResetDeviceSOFT; // needs ALC_SOFT_HRTF extension
+#endif
 	int						resetRetryCount;
 	unsigned int			lastCheckTime;
 
@@ -896,8 +996,10 @@ public:
 	int						objectMemSize;				// object size in memory
 	byte *					nonCacheData;				// if it's not cached
 	byte *					amplitudeData;				// precomputed min,max amplitude pairs
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	ALuint					openalBuffer;				// openal buffer
-	bool					hardwareBuffer;
+#endif
+	bool					hardwareBuffer;				// always false with the software mixer
 	bool					defaultSound;
 	bool					onDemand;
 	bool					purged;

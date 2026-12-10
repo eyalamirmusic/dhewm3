@@ -19,6 +19,8 @@
 #define EFXprintf(...) do { } while (false)
 #endif
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
+
 struct idSoundEffect {
 	idSoundEffect();
 	~idSoundEffect();
@@ -29,12 +31,28 @@ struct idSoundEffect {
 	ALuint effect;
 };
 
+#else
+
+// the software mixer's reverb takes the preset's EAX reverb properties directly
+struct idSoundEffect {
+	bool alloc() { return true; }
+
+	idStr name;
+	idReverbParams params;
+};
+
+#endif
+
 class idEFXFile {
 public:
 	idEFXFile();
 	~idEFXFile();
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	bool FindEffect( idStr &name, ALuint *effect );
+#else
+	bool FindEffect( idStr &name, const idSoundEffect **effect );
+#endif
 	bool LoadFile( const char *filename, bool OSPath = false );
 	void Clear( void );
 

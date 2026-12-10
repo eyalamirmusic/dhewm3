@@ -97,6 +97,8 @@ bool idSoundSystemLocal::alOutputModeAvailable = false;
 idSoundSystemLocal	soundSystemLocal;
 idSoundSystem	*soundSystem  = &soundSystemLocal;
 
+#ifndef D3_SOUND_SOFTWARE_MIXER	// the software mixer's backend functions are in snd_mixer.cpp
+
 enum { D3_ALC_ATTRLIST_LEN = 6 }; // currently we set at most two setting-pairs + terminating 0, 0
 
 static ALCint cvarToAlcBoolish( const idCVar& cvar )
@@ -126,6 +128,8 @@ static void SetAlcAttrList( ALCint attrList[D3_ALC_ATTRLIST_LEN] )
 	attrList[idx++] = 0;
 	attrList[idx++] = 0;
 }
+
+#endif // !D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===============
@@ -340,7 +344,11 @@ initialize the sound system
 ===============
 */
 void idSoundSystemLocal::Init() {
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	common->Printf( "----- Initializing Sound (software mixer, MakeASound output) -----\n" );
+#else
 	common->Printf( "----- Initializing OpenAL -----\n" );
+#endif
 
 	isInitialized = false;
 	muted = false;
@@ -368,6 +376,11 @@ void idSoundSystemLocal::Init() {
 
 	graph = NULL;
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	resetRetryCount = 0;
+	lastCheckTime = 0;
+	InitMixer();
+#else
 	// DG: added these for CheckDeviceAndRecoverIfNeeded()
 	alcResetDeviceSOFT = NULL;
 	resetRetryCount = 0;
@@ -548,6 +561,7 @@ void idSoundSystemLocal::Init() {
 		efxloaded = false;
 
 	}
+#endif // D3_SOUND_SOFTWARE_MIXER
 
 	cmdSystem->AddCommand( "listSounds", ListSounds_f, CMD_FL_SOUND, "lists all sounds" );
 	cmdSystem->AddCommand( "listSoundDecoders", ListSoundDecoders_f, CMD_FL_SOUND, "list active sound decoders" );
@@ -569,6 +583,9 @@ void idSoundSystemLocal::Shutdown() {
 
 	efxloaded = false;
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	ShutdownMixer();
+#else
 	// adjust source count back up to allow for freeing of all resources
 	openalSourceCount += 8;
 
@@ -602,6 +619,7 @@ void idSoundSystemLocal::Shutdown() {
 	openalDevice = NULL;
 
 	idSampleDecoder::Shutdown();
+#endif
 }
 
 /*
@@ -618,11 +636,20 @@ bool idSoundSystemLocal::InitHW() {
 		s_numberOfSpeakers.SetInteger(numSpeakers);
 	}
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	// opened here rather than in Init(), so s_restart picks up a changed
+	// s_device, s_numberOfSpeakers or s_deviceSampleRate
+	if ( s_noSound.GetBool() || soundCache == NULL || !OpenOutput() ) {
+		return false;
+	}
+	numSpeakers = numMixSpeakers;	// 2 if the device has no 5.1
+#else
 	// DG: if OpenAL context couldn't be created (maybe there were no
 	//      audio devices), keep audio disabled.
 	if ( s_noSound.GetBool() || openalContext == NULL ) {
 		return false;
 	}
+#endif
 
 	// put the real number in there
 	s_numberOfSpeakers.SetInteger(numSpeakers);
@@ -655,9 +682,14 @@ bool idSoundSystemLocal::ShutdownHW() {
 		graph = NULL;
 	}
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	CloseOutput();
+#endif
+
 	return true;
 }
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 /*
 ===============
 idSoundSystemLocal::ResetALDevice
@@ -751,6 +783,7 @@ bool idSoundSystemLocal::CheckDeviceAndRecoverIfNeeded()
 
 	return resetRetryCount == 0; // if it's 0, state on last check was ok
 }
+#endif // !D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===============
@@ -793,6 +826,7 @@ int idSoundSystemLocal::AsyncMix( int soundTime, float *mixBuffer ) {
 	return Sys_Milliseconds() - inTime;
 }
 
+#ifndef D3_SOUND_SOFTWARE_MIXER	// the software mixer's are in snd_mixer.cpp
 /*
 ===================
 idSoundSystemLocal::AsyncUpdate
@@ -920,6 +954,7 @@ int idSoundSystemLocal::AsyncUpdateWrite( int inTime ) {
 
 	return Sys_Milliseconds() - inTime;
 }
+#endif // !D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===================
@@ -1226,8 +1261,17 @@ void idSoundSystemLocal::BeginLevelLoad() {
 	soundCache->BeginLevelLoad();
 
 	if ( efxloaded ) {
+#ifdef D3_SOUND_SOFTWARE_MIXER
+		// the mixer thread may be holding one of the presets
+		Sys_EnterCriticalSection();
 		EFXDatabase.Clear();
 		efxloaded = false;
+		efxGeneration++;
+		Sys_LeaveCriticalSection();
+#else
+		EFXDatabase.Clear();
+		efxloaded = false;
+#endif
 	}
 }
 
@@ -1252,7 +1296,14 @@ void idSoundSystemLocal::EndLevelLoad( const char *mapstring ) {
 	mapname.StripPath();
 	efxname += mapname;
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	Sys_EnterCriticalSection();
 	efxloaded = EFXDatabase.LoadFile( efxname );
+	efxGeneration++;
+	Sys_LeaveCriticalSection();
+#else
+	efxloaded = EFXDatabase.LoadFile( efxname );
+#endif
 
 	if ( efxloaded ) {
 		common->Printf("sound: found %s\n", efxname.c_str() );
@@ -1261,6 +1312,7 @@ void idSoundSystemLocal::EndLevelLoad( const char *mapstring ) {
 	}
 }
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 /*
 ===================
 idSoundSystemLocal::AllocOpenALSource
@@ -1366,6 +1418,7 @@ void idSoundSystemLocal::FreeOpenALSource( ALuint handle ) {
 		}
 	}
 }
+#endif // !D3_SOUND_SOFTWARE_MIXER
 
 /*
 ============================================================
@@ -1429,6 +1482,7 @@ void SoundFX_Comb::Initialize() {
 	initialized = true;
 	maxlen = 50000;
 	buffer = new float[maxlen];
+	memset( buffer, 0, maxlen * sizeof( float ) );	// id never cleared it: a burst of noise the first time
 	currentTime = 0;
 }
 
@@ -1457,8 +1511,10 @@ void idSoundSystemLocal::DoEnviroSuit( float* samples, int numSamples, int numSp
 	float out[10000], *out_p = out + 2;
 	float in[10000], *in_p = in + 2;
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	// TODO port to OpenAL
 	assert( false );
+#endif
 
 	if ( !fxList.Num() ) {
 		for ( int i = 0; i < 6; i++ ) {
@@ -1509,8 +1565,10 @@ void idSoundSystemLocal::DoEnviroSuit( float* samples, int numSamples, int numSp
 				fx->ProcessSample( in_p + j, out_p + j );
 			}
 
-			// store samples and continuity
-			fx->SetContinuitySamples( in_p[numSamples-2], in_p[numSamples-3], out_p[numSamples-2], out_p[numSamples-3] );
+			// store samples and continuity: the last two, which the next block reads
+			// back as in_p[-1], in_p[-2] (id's code stored [numSamples-2] and
+			// [numSamples-3], a glitch at every block boundary)
+			fx->SetContinuitySamples( in_p[numSamples-1], in_p[numSamples-2], out_p[numSamples-1], out_p[numSamples-2] );
 
 			for ( j = 0; j < numSamples; j++ ) {
 				samples[j * numSpeakers + i] = out_p[j];

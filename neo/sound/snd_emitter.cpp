@@ -187,10 +187,14 @@ void idSoundChannel::Clear( void ) {
 
 	triggered = false;
 	paused = false;
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	openalSource = 0;
 	openalStreamingOffset = 0;
 	openalStreamingBuffer[0] = openalStreamingBuffer[1] = openalStreamingBuffer[2] = 0;
 	lastopenalStreamingBuffer[0] = lastopenalStreamingBuffer[1] = lastopenalStreamingBuffer[2] = 0;
+#else
+	lastReverbSend = 0.0f;
+#endif
 }
 
 /*
@@ -219,6 +223,7 @@ void idSoundChannel::Stop( void ) {
 	}
 }
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 /*
 ===================
 idSoundChannel::ALStop
@@ -250,6 +255,7 @@ void idSoundChannel::ALStop( void ) {
 		}
 	}
 }
+#endif // !D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===================
@@ -453,11 +459,13 @@ void idSoundEmitterLocal::CheckForCompletion( int current44kHzTime ) {
 
 			// see if this channel has completed
 			if ( !( chan->parms.soundShaderFlags & SSF_LOOPING ) ) {
+#ifndef D3_SOUND_SOFTWARE_MIXER
 				ALint state = AL_PLAYING;
 
 				if ( alIsSource( chan->openalSource ) ) {
 					alGetSourcei( chan->openalSource, AL_SOURCE_STATE, &state );
 				}
+#endif
 				idSlowChannel slow = GetSlowChannel( chan );
 
 				if ( soundWorld->slowmoActive && slow.IsActive() ) {
@@ -829,7 +837,9 @@ int idSoundEmitterLocal::StartSound( const idSoundShader *shader, const s_channe
 
 	// the sound will start mixing in the next async mix block
 	chan->triggered = true;
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	chan->openalStreamingOffset = 0;
+#endif
 	chan->trigger44kHzTime = start44kHz;
 	chan->parms = chanParms;
 	chan->triggerGame44kHzTime = soundWorld->game44kHz;
@@ -964,6 +974,16 @@ void idSoundEmitterLocal::StopSound( const s_channelType channel ) {
 	Sys_LeaveCriticalSection();
 }
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+// The software mixer does not mix a paused sound world at all (see
+// idSoundWorldLocal::MixLoop in snd_mixer.cpp), and UnPause() shifts the
+// channels' start times by the paused duration, so there is nothing to do here.
+void idSoundEmitterLocal::PauseAll( void ) {
+}
+
+void idSoundEmitterLocal::UnPauseAll( void ) {
+}
+#else
 // DG: to pause active OpenAL sources when entering menu etc
 void idSoundEmitterLocal::PauseAll( void ) {
 
@@ -1006,6 +1026,7 @@ void idSoundEmitterLocal::UnPauseAll( void ) {
 
 	Sys_LeaveCriticalSection();
 }
+#endif // D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===================
@@ -1193,7 +1214,9 @@ idSlowChannel::GenerateSlowChannel
 */
 void idSlowChannel::GenerateSlowChannel( FracTime& playPos, int sampleCount44k, float* finalBuffer ) {
 	idSoundWorldLocal *sw = static_cast<idSoundWorldLocal*>( soundSystemLocal.GetPlayingSoundWorld() );
-	float in[MIXBUFFER_SAMPLES+3], out[MIXBUFFER_SAMPLES+3], *src, *spline, slowmoSpeed;
+	// +8 rather than id's +3: at full speed neededSamples below is MIXBUFFER_SAMPLES+4,
+	// written from in+2
+	float in[MIXBUFFER_SAMPLES+8], out[MIXBUFFER_SAMPLES+8], *src, *spline, slowmoSpeed;
 	int i, neededSamples, zeroedPos, count = 0;
 
 	src = in + 2;
@@ -1237,7 +1260,10 @@ void idSlowChannel::GenerateSlowChannel( FracTime& playPos, int sampleCount44k, 
 		finalBuffer[count] = finalBuffer[count+1] = out[i];
 	}
 
-	lowpass.SetContinuitySamples( in_p[numSamples-2], in_p[numSamples-3], out_p[numSamples-2], out_p[numSamples-3] );
+	// the last two samples, which the next block reads back as in_p[-1], in_p[-2] (and out_p).
+	// (id's code stored [numSamples-2] and [numSamples-3], repeating one sample and
+	// dropping another at every block boundary)
+	lowpass.SetContinuitySamples( in_p[numSamples-1], in_p[numSamples-2], out_p[numSamples-1], out_p[numSamples-2] );
 
 	playPos.time += zeroedPos;
 }

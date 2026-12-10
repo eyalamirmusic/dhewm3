@@ -292,7 +292,9 @@ idSoundSample::idSoundSample() {
 	objectMemSize = 0;
 	nonCacheData = NULL;
 	amplitudeData = NULL;
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	openalBuffer = 0;
+#endif
 	hardwareBuffer = false;
 	defaultSound = false;
 	onDemand = false;
@@ -340,6 +342,10 @@ void idSoundSample::MakeDefault( void ) {
 	objectInfo.nChannels = 1;
 	objectInfo.wBitsPerSample = 16;
 	objectInfo.nSamplesPerSec = 44100;
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	// the software mixer plays it through the decoder, which needs to know the format
+	objectInfo.wFormatTag = WAVE_FORMAT_TAG_PCM;
+#endif
 
 	objectSize = MIXBUFFER_SAMPLES * 2;
 	objectMemSize = objectSize * sizeof( short );
@@ -355,6 +361,7 @@ void idSoundSample::MakeDefault( void ) {
 		ncd[i*2+1] = sample;
 	}
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	alGetError();
 	alGenBuffers( 1, &openalBuffer );
 	if ( alGetError() != AL_NO_ERROR ) {
@@ -369,6 +376,7 @@ void idSoundSample::MakeDefault( void ) {
 	} else {
 		hardwareBuffer = true;
 	}
+#endif
 
 	defaultSound = true;
 }
@@ -484,6 +492,41 @@ void idSoundSample::Load( void ) {
 	// optionally convert it to 22kHz to save memory
 	CheckForDownSample();
 
+#ifdef D3_SOUND_SOFTWARE_MIXER
+	// The software mixer plays everything through idSampleDecoder. Short OGGs
+	// (below s_decompressionLimit seconds, as with the OpenAL backend) are
+	// decoded once here, back to 16 bit PCM at their own rate, so the mixer does
+	// not run a Vorbis decoder per playing voice; longer ones (music, speech)
+	// stream from memory as before.
+	if ( objectInfo.wFormatTag == WAVE_FORMAT_TAG_OGG &&
+		 objectSize < ( (int)objectInfo.nSamplesPerSec * idSoundSystemLocal::s_decompressionLimit.GetInteger() ) ) {
+		idSampleDecoder *decoder = idSampleDecoder::Alloc();
+		const int length44k = LengthIn44kHzSamples();
+		float *destData = (float *)soundCacheAllocator.Alloc( ( length44k + 1 ) * sizeof( float ) );
+
+		// the decoder always outputs 44 kHz data
+		decoder->Decode( this, 0, length44k, destData );
+
+		// take every (44100 / rate)th frame, i.e. undo the decoder's upsampling
+		const int numChannels = objectInfo.nChannels;
+		const int ratio = 44100 / objectInfo.nSamplesPerSec;
+		short *pcm = (short *)soundCacheAllocator.Alloc( objectSize * sizeof( short ) );
+		for ( int i = 0; i < objectSize; i++ ) {
+			const int frame = i / numChannels;
+			const int channel = i - frame * numChannels;
+			float s = destData[ frame * ratio * numChannels + channel ];
+			pcm[i] = ( s < -32768.0f ) ? -32768 : ( ( s > 32767.0f ) ? 32767 : idMath::FtoiFast( s ) );
+		}
+
+		idSampleDecoder::Free( decoder );
+		soundCacheAllocator.Free( (byte *)destData );
+		soundCacheAllocator.Free( nonCacheData );
+
+		nonCacheData = (byte *)pcm;
+		objectMemSize = objectSize * sizeof( short );
+		objectInfo.wFormatTag = WAVE_FORMAT_TAG_PCM;
+	}
+#else
 	// create hardware audio buffers
 	// PCM loads directly
 	if ( objectInfo.wFormatTag == WAVE_FORMAT_TAG_PCM ) {
@@ -563,6 +606,7 @@ void idSoundSample::Load( void ) {
 			}
 		}
 	}
+#endif // D3_SOUND_SOFTWARE_MIXER
 
 	fh.Close();
 }
@@ -575,6 +619,7 @@ idSoundSample::PurgeSoundSample
 void idSoundSample::PurgeSoundSample() {
 	purged = true;
 
+#ifndef D3_SOUND_SOFTWARE_MIXER
 	alGetError();
 	alDeleteBuffers( 1, &openalBuffer );
 	if ( alGetError() != AL_NO_ERROR ) {
@@ -582,6 +627,7 @@ void idSoundSample::PurgeSoundSample() {
 	}
 
 	openalBuffer = 0;
+#endif
 	hardwareBuffer = false;
 
 	if ( amplitudeData ) {
