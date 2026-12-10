@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dhewm3 - Doom 3 in the browser</title>
+<!--
+  The page the web build deploys (sys/web/index.html, copied beside dhewm3.js
+  and dhewm3.wasm by the build). It checks for WebGPU, fetches the wasm with a
+  progress bar, starts the engine on a canvas that fills the window, and puts
+  a click-to-play overlay in front of it: the click is the user gesture the
+  browser wants before it lets the page play audio or lock the pointer.
+
+  Query parameters: demoUrl=<url> overrides where the Doom 3 demo is fetched
+  from (see neo/sys/web/DemoFetch.js); arg=<argument>, repeated, is passed to
+  the engine (e.g. ?arg=%2Bset&arg=com_showFPS&arg=1).
+-->
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #000;
+    color: #ddd;
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  #stage { position: fixed; inset: 0; }
+  #canvas {
+    position: absolute;
+    inset: 0;
+    display: block;
+    width: 100% !important;
+    height: 100% !important;
+    outline: none;
+  }
+  #overlay {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.72);
+    z-index: 10;
+  }
+  #overlay.hidden { display: none; }
+  #overlay.clickable { cursor: pointer; }
+  #panel { max-width: 560px; padding: 32px; text-align: center; }
+  #panel h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: 0.04em; color: #fff; }
+  #panel h1 span { color: #c22a1a; }
+  #message { margin: 18px 0 10px; font-size: 18px; color: #fff; }
+  #detail { min-height: 1.5em; color: #aaa; }
+  #bar {
+    height: 10px;
+    margin: 18px auto 0;
+    width: 100%;
+    border: 1px solid #555;
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  #bar.hidden { visibility: hidden; }
+  #fill { width: 0; height: 100%; background: #b8281a; transition: width 0.15s; }
+  #play {
+    margin-top: 22px;
+    padding: 10px 28px;
+    font: inherit;
+    font-size: 18px;
+    color: #fff;
+    background: #a52416;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  #play.hidden { display: none; }
+  #note { margin-top: 26px; font-size: 12.5px; color: #888; }
+  #note a { color: #aaa; }
+  #toast {
+    position: fixed;
+    left: 50%;
+    top: 14px;
+    transform: translateX(-50%);
+    max-width: 80%;
+    padding: 8px 14px;
+    color: #fff;
+    background: rgba(140, 30, 20, 0.92);
+    border-radius: 4px;
+    font-size: 14px;
+    z-index: 20;
+  }
+  #toast.hidden { display: none; }
+  #fullscreen {
+    position: fixed;
+    right: 10px;
+    bottom: 10px;
+    padding: 4px 10px;
+    font: inherit;
+    font-size: 12px;
+    color: #ccc;
+    background: rgba(30, 30, 30, 0.7);
+    border: 1px solid #444;
+    border-radius: 4px;
+    cursor: pointer;
+    z-index: 15;
+  }
+  #fullscreen.hidden { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="canvas"></canvas></div>
+<div id="overlay">
+  <div id="panel">
+    <h1>DHEWM<span>3</span></h1>
+    <div>Doom 3, in your browser</div>
+    <div id="message">Loading</div>
+    <div id="detail"></div>
+    <div id="bar"><div id="fill"></div></div>
+    <button id="play" class="hidden" type="button">Click to play</button>
+    <div id="note">
+      The game data is the free Doom 3 demo (id Software), downloaded from its
+      original host when the game starts - about 485 MB, every time the page is
+      loaded, since nothing is stored between visits. Runs on WebGPU: a recent
+      Chrome or Edge on a desktop is the safest bet.
+      <a href="https://github.com/dhewm/dhewm3">dhewm3</a> is GPL software.
+    </div>
+  </div>
+</div>
+<div id="toast" class="hidden"></div>
+<button id="fullscreen" class="hidden" type="button">Full screen</button>
+<script>
+(() => {
+    'use strict';
+
+    const $ = id => document.getElementById(id);
+    const canvas = $('canvas');
+    const overlay = $('overlay');
+    const message = $('message');
+    const detail = $('detail');
+    const bar = $('bar');
+    const fill = $('fill');
+    const play = $('play');
+    const toast = $('toast');
+    const fullscreen = $('fullscreen');
+
+    const megabytes = bytes => (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+
+    const show = (text, sub = '', fraction = null) => {
+        overlay.classList.remove('hidden');
+        message.textContent = text;
+        detail.textContent = sub;
+        bar.classList.toggle('hidden', fraction === null);
+        if (fraction !== null) fill.style.width = Math.max(0, Math.min(1, fraction)) * 100 + '%';
+    };
+
+    const stop = (text, sub = '') => {
+        show(text, sub);
+        play.classList.add('hidden');
+        overlay.classList.remove('clickable');
+        stopped = true;
+    };
+
+    let stopped = false;
+    let toastTimer = 0;
+    const flash = (text, ms = 8000) => {
+        toast.textContent = text;
+        toast.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        if (ms > 0) toastTimer = setTimeout(() => toast.classList.add('hidden'), ms);
+    };
+
+    // ---- audio: every AudioContext the engine makes is resumed by a click --
+    // A context made before the page had a user gesture starts suspended; the
+    // overlay's click is that gesture, whenever it comes.
+    const audioContexts = [];
+    for (const name of ['AudioContext', 'webkitAudioContext']) {
+        const Original = window[name];
+        if (typeof Original !== 'function') continue;
+        window[name] = class extends Original {
+            constructor(...args) {
+                super(...args);
+                audioContexts.push(this);
+            }
+        };
+    }
+    const resumeAudio = () => {
+        for (const context of audioContexts)
+            if (context.state === 'suspended') context.resume().catch(() => {});
+    };
+    for (const type of ['pointerdown', 'keydown', 'touchend'])
+        document.addEventListener(type, resumeAudio, true);
+
+    // ---- pointer lock -------------------------------------------------------
+    // The engine asks for the pointer when the player is in the world, which
+    // is often not inside a click, and a browser grants a lock only in one. So
+    // the wish is remembered, and the next click on the page makes it.
+    let wantsLock = false;
+    const requestLock = HTMLCanvasElement.prototype.requestPointerLock;
+    HTMLCanvasElement.prototype.requestPointerLock = function(...args) {
+        wantsLock = true;
+        lockTarget = this;
+        try {
+            const result = requestLock.apply(this, args);
+            if (result && typeof result.catch === 'function') result.catch(() => {});
+            return result;
+        } catch (e) {
+            return undefined;
+        }
+    };
+    const exitLock = Document.prototype.exitPointerLock;
+    Document.prototype.exitPointerLock = function(...args) {
+        wantsLock = false;
+        return exitLock.apply(this, args);
+    };
+    let lockTarget = canvas;
+    document.addEventListener('pointerlockchange', () => {
+        // Lost while the game still wants it: the player pressed Escape, which
+        // the browser keeps for itself while the pointer is locked.
+        if (!document.pointerLockElement && wantsLock && !stopped && started) {
+            show('Paused', 'Click to go back to the game');
+            overlay.classList.add('clickable');
+        }
+    });
+    const takeLock = () => {
+        if (wantsLock && !document.pointerLockElement && lockTarget) {
+            try {
+                const result = requestLock.call(lockTarget);
+                if (result && typeof result.catch === 'function') result.catch(() => {});
+            } catch (e) {}
+        }
+    };
+    canvas.addEventListener('pointerdown', takeLock);
+
+    // ---- the overlay's click ------------------------------------------------
+    let started = false;
+    const begin = () => {
+        if (stopped) return;
+        if (!started && play.classList.contains('hidden')) return; // still loading
+        started = true;
+        overlay.classList.add('hidden');
+        overlay.classList.remove('clickable');
+        play.classList.add('hidden');
+        fullscreen.classList.remove('hidden');
+        resumeAudio();
+        canvas.focus();
+        takeLock();
+    };
+    overlay.addEventListener('click', begin);
+
+    fullscreen.addEventListener('click', () => {
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        else document.documentElement.requestFullscreen().catch(() => {});
+        canvas.focus();
+    });
+
+    // ---- what the engine reports --------------------------------------------
+    const exited = code => {
+        if (stopped) return;
+        if (document.pointerLockElement) document.exitPointerLock();
+        stop(code === 0 ? 'dhewm3 has quit' : 'dhewm3 stopped with an error',
+             'Reload the page to play again.' + (code === 0 ? '' : ' The browser console has the details.'));
+    };
+
+    // ---- WebGPU first: without it there is nothing to draw with ------------
+    if (!navigator.gpu) {
+        stop('This browser has no WebGPU',
+             'dhewm3 draws with WebGPU. Please use a recent Chrome or Edge on Windows, macOS or ' +
+             'ChromeOS (or another browser with WebGPU turned on).');
+        return;
+    }
+
+    const params = new URLSearchParams(location.search);
+    const args = params.getAll('arg');
+
+    window.addEventListener('error', e => console.error('page error: ' + e.message));
+    window.addEventListener('unhandledrejection', e => console.error('unhandled rejection: ' + e.reason));
+
+    globalThis.Module = {
+        arguments: args,
+        canvas,
+        print: text => console.log(text),
+        printErr: text => {
+            console.error(text);
+            if (/^WebGPU: (no device|the device was lost)/.test(text))
+                flash(text, 0);
+        },
+        onExit: exited,
+        onAbort: reason => {
+            console.error('aborted: ' + reason);
+            exited(1);
+        },
+        onRuntimeInitialized: () => {
+            if (stopped) return;
+            show('Ready', 'The demo data downloads in the background.');
+            play.classList.remove('hidden');
+            overlay.classList.add('clickable');
+        },
+        // From the demo download (neo/sys/web/DemoFetch.js).
+        dhewm3DemoStatus: (kind, info) => {
+            if (kind === 'error')
+                flash('The Doom 3 demo could not be downloaded: ' + info +
+                      '. Click the game to try again.', 0);
+            else if (kind === 'retry')
+                flash('The download broke off - resuming (attempt ' + info + ')');
+            else if (kind === 'start' || kind === 'done')
+                toast.classList.add('hidden');
+        },
+    };
+
+    // ---- the wasm, fetched here so its progress can be shown ----------------
+    const load = async () => {
+        show('Loading the engine', '', 0);
+        const response = await fetch('dhewm3.wasm');
+        if (!response.ok) throw new Error('dhewm3.wasm: HTTP ' + response.status);
+
+        // A compressed response declares its compressed length, so the count
+        // can pass it; the bar then just stays full.
+        const total = Number(response.headers.get('Content-Length')) || 0;
+        const reader = response.body.getReader();
+        const chunks = [];
+        let received = 0;
+        while (true) {
+            const {done, value} = await reader.read();
+            if (done) break;
+            chunks.push(value);
+            received += value.length;
+            show('Loading the engine',
+                 total ? megabytes(Math.min(received, total)) + ' of ' + megabytes(total) : megabytes(received),
+                 total ? received / total : 0);
+        }
+        const binary = new Uint8Array(received);
+        let offset = 0;
+        for (const chunk of chunks) {
+            binary.set(chunk, offset);
+            offset += chunk.length;
+        }
+        Module.wasmBinary = binary.buffer;
+
+        show('Starting the engine', 'Compiling and asking the browser for a WebGPU device');
+        const script = document.createElement('script');
+        script.src = 'dhewm3.js';
+        script.onerror = () => stop('Could not load dhewm3.js', 'Reload the page to try again.');
+        document.body.appendChild(script);
+    };
+
+    load().catch(error => stop('Could not load the engine', String(error && error.message || error)));
+})();
+</script>
+</body>
+</html>
