@@ -2414,6 +2414,26 @@ void idCommonLocal::Frame( void ) {
 		// pump all the events
 		Sys_GenerateEvents();
 
+#ifdef __EMSCRIPTEN__
+		// There is no AsyncThread on the web (Sys_CreateThread starts nothing
+		// there), so its work - feeding the sound output - is done here, once
+		// for every tic that has passed since the last frame, the way the
+		// thread would have. A frame that was very late (a level load, a hidden
+		// tab) does not replay the whole gap: the mixer fills up to its target
+		// whatever the count, so a few calls are as good as a hundred.
+		{
+			static double nextAsyncTic = 0.0;
+			const double now = Sys_MillisecondsPrecise();
+			if ( nextAsyncTic == 0.0 || now - nextAsyncTic > 4.0 * com_preciseFrameLengthMS ) {
+				nextAsyncTic = now;
+			}
+			while ( nextAsyncTic <= now ) {
+				Async();
+				nextAsyncTic += com_preciseFrameLengthMS;
+			}
+		}
+#endif
+
 		// write config file if anything changed
 		WriteConfiguration();
 

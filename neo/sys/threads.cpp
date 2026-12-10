@@ -84,7 +84,14 @@ Sys_Sleep
 ==============
 */
 void Sys_Sleep(int msec) {
+#ifdef __EMSCRIPTEN__
+	// The page's thread is the browser's, and Emscripten's sleep is a busy
+	// loop that would freeze it. Nothing on the web runs beside the engine for
+	// a sleep to wait for: there are no threads (see Sys_CreateThread).
+	(void)msec;
+#else
 	std::this_thread::sleep_for( std::chrono::milliseconds( msec ) );
+#endif
 }
 
 /*
@@ -189,6 +196,12 @@ Sys_WaitForEvent
 void Sys_WaitForEvent(int index) {
 	assert(index >= 0 && index < MAX_TRIGGER_EVENTS);
 
+#ifdef __EMSCRIPTEN__
+	// Only the threads Sys_CreateThread does not start on the web wait.
+	signaled[index] = false;
+	return;
+#endif
+
 	Sys_EnterCriticalSection(CRITICAL_SECTION_SYS);
 
 	assert(!waiting[index]);	// WaitForEvent from multiple threads? that wouldn't be good
@@ -246,6 +259,23 @@ Sys_CreateThread
 ==================
 */
 void Sys_CreateThread(xthread_t function, void *parms, xthreadInfo& info, const char *name) {
+#ifdef __EMSCRIPTEN__
+	// The web build is single-threaded (no -pthread, so it needs no
+	// cross-origin isolation and runs from any static host), and a std::thread
+	// cannot start there. Each thread the engine starts has a main-thread
+	// stand-in instead: the async tic is run from idCommonLocal::Frame, and the
+	// file system's background reads are done inline. The handle stays NULL,
+	// which is what Sys_DestroyThread and the engine's own checks read as
+	// "no thread".
+	(void)function;
+	(void)parms;
+	info.name = name;
+	info.threadHandle = NULL;
+	info.threadId = 0;
+	common->DPrintf( "Sys_CreateThread: no threads on the web, '%s' not started\n", name );
+	return;
+#endif
+
 	Sys_EnterCriticalSection();
 
 	sysThread_t *handle = new sysThread_t;
@@ -274,6 +304,13 @@ Sys_DestroyThread
 ==================
 */
 void Sys_DestroyThread(xthreadInfo& info) {
+#ifdef __EMSCRIPTEN__
+	if (!info.threadHandle) { // never started, see Sys_CreateThread
+		info.name = NULL;
+		return;
+	}
+#endif
+
 	assert(info.threadHandle);
 
 	info.threadHandle->thread.join();

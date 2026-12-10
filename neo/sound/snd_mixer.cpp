@@ -73,7 +73,15 @@ If you have questions concerning this license or the applicable additional terms
 #error "snd_mixer.cpp is only built with DHEWM3_SOUND_BACKEND=MakeASound"
 #endif
 
-idCVar idSoundSystemLocal::s_mixAhead( "s_mixAhead", "40", CVAR_SOUND | CVAR_INTEGER | CVAR_ARCHIVE,
+#ifdef __EMSCRIPTEN__
+// In a page the mixer runs once an animation frame on the page's own thread
+// (idCommonLocal::Frame), not on a 60Hz thread of its own, and a frame can be
+// late - so it keeps more queued.
+#define D3_DEFAULT_MIX_AHEAD "120"
+#else
+#define D3_DEFAULT_MIX_AHEAD "40"
+#endif
+idCVar idSoundSystemLocal::s_mixAhead( "s_mixAhead", D3_DEFAULT_MIX_AHEAD, CVAR_SOUND | CVAR_INTEGER | CVAR_ARCHIVE,
 	"software mixer: how far ahead of the audio device to mix, in milliseconds (latency vs. robustness)", 10, 250 );
 idCVar idSoundSystemLocal::s_maxVoices( "s_maxVoices", "128", CVAR_SOUND | CVAR_INTEGER | CVAR_ARCHIVE,
 	"software mixer: most channels mixed at once; the quietest are dropped beyond that", 8, 1024 );

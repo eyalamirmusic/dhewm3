@@ -145,6 +145,9 @@ If you have questions concerning this license or the applicable additional terms
   #define D3_ARCH "arm"
 #elif defined(_M_IX86) || defined(__i386__)
   #define D3_ARCH "x86"
+#elif defined(__wasm32__)
+  // the browser build (Emscripten): 32-bit pointers, and idSIMD's generic code
+  #define D3_ARCH "wasm32"
 #else
   // if you're not targeting one of the aforementioned architectures, check
   // https://learn.microsoft.com/en-us/cpp/preprocessor/predefined-macros (MSVC)

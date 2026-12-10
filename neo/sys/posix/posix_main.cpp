@@ -55,6 +55,10 @@ If you have questions concerning this license or the applicable additional terms
 #include <mach/mach.h>
 #endif
 
+#ifdef __EMSCRIPTEN__ // the browser: no terminal, no signals, and an exit that has to end the runtime
+#include <emscripten.h>
+#endif
+
 #define					COMMAND_HISTORY 64
 
 static int				input_hide = 0;
@@ -113,6 +117,15 @@ void Posix_Exit(int ret) {
 		fclose(consoleLog);
 		consoleLog = NULL;
 	}
+
+#ifdef __EMSCRIPTEN__
+	// In a page this is reached from inside an animation frame, with eacp
+	// holding the runtime alive. A plain exit() would only stop this frame and
+	// leave the next one calling into an engine that has shut down; this one
+	// ends the runtime for good (eacp cancels its frames and timers on the way
+	// out) and never returns, which is what every caller of Sys_Quit assumes.
+	emscripten_force_exit( set_exit ? set_exit : ret );
+#endif
 
 	// in case of signal, handler tries a common->Quit
 	// we use set_exit to maintain a correct exit code
@@ -412,7 +425,7 @@ int Sys_GetDriveFreeSpace( const char *path ) {
   #endif
 #endif
 
-#ifndef D3_CpuPause
+#if !defined(D3_CpuPause) && !defined(__EMSCRIPTEN__) // the web never busy-waits, see Sys_SleepUntilPrecise
   #warning "No D3_CpuPause implementation for this platform/architecture! Will busy-wait sometimes!"
   // TODO: something that prevents the loop from being optimized away?
   //#define D3_CpuPause()
@@ -539,6 +552,14 @@ Sys_SleepUntilPrecise
 =====================
 */
 void Sys_SleepUntilPrecise( double targetTimeMS ) {
+#ifdef __EMSCRIPTEN__
+	// The page's one thread is the browser's: sleeping would freeze the page
+	// (Emscripten's usleep is a busy loop), and requestAnimationFrame is what
+	// paces the frame. Callers in a loop re-read the clock, so they still end.
+	(void)targetTimeMS;
+	return;
+#endif
+
 	double msec = targetTimeMS - Sys_MillisecondsPrecise();
 	if ( msec < 0.01 ) // don't bother for less than 10usec
 		return;
@@ -782,6 +803,12 @@ void Posix_InitSignalHandlers( void )
 {
 	Posix_InitTime(); // the base time for Sys_MillisecondsPrecise() should be set very early
 
+#ifdef __EMSCRIPTEN__
+	// A page has no signals to catch, and a log file in its in-memory file
+	// system would be memory nobody can read: the console is the browser's.
+	return;
+#endif
+
 #ifdef D3_HAVE_LIBBACKTRACE
 	// can't use idStr here and thus can't use Sys_GetPath(PATH_EXE) => added Posix_GetExePath()
 	const char* exePath = Posix_GetExePath();
@@ -855,6 +882,13 @@ void Posix_InitConsoleInput( void ) {
 	struct termios tc;
 
 	common->StartupVariable( "in_tty", false );
+
+#ifdef __EMSCRIPTEN__
+	// Emscripten's stdin claims to be a terminal, and reading it in a page
+	// opens window.prompt().
+	in_tty.SetBool( false );
+	return;
+#endif
 
 	if ( in_tty.GetBool() ) {
 		if ( isatty( STDIN_FILENO ) != 1 ) {
@@ -1014,6 +1048,10 @@ Return NULL if a complete line is not ready.
 ================
 */
 char *Sys_ConsoleInput( void ) {
+#ifdef __EMSCRIPTEN__
+	return NULL; // no stdin in a page (see Posix_InitConsoleInput)
+#endif
+
 	if ( tty_enabled ) {
 		int	key;
 		bool	hidden = false;

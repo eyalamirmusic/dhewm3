@@ -3568,6 +3568,20 @@ idFileSystemLocal::BackgroundDownload
 =================
 */
 void idFileSystemLocal::BackgroundDownload( backgroundDownload_t *bgl ) {
+#ifdef __EMSCRIPTEN__
+	// No background thread on the web (Sys_CreateThread), so the read is done
+	// here and now - from the in-memory file system, where it is a copy - and
+	// a URL download, which needs libcurl, fails as it does without it.
+	if ( bgl->opcode == DLTYPE_FILE ) {
+		bgl->f->Seek( bgl->file.position, FS_SEEK_SET );
+		bgl->f->Read( bgl->file.buffer, bgl->file.length );
+	} else {
+		bgl->url.status = DL_FAILED;
+	}
+	bgl->completed = true;
+	return;
+#endif
+
 	if ( bgl->opcode == DLTYPE_FILE ) {
 		if ( dynamic_cast<idFile_Permanent *>(bgl->f) ) {
 			// add the bgl to the background download list
