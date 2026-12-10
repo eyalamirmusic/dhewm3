@@ -211,13 +211,53 @@
         return exitLock.apply(this, args);
     };
     let lockTarget = canvas;
+
+    // The engine says whether it wants the pointer on every change (GLimp_GrabInput
+    // in neo/sys/eacp/Input.cpp). The calls above cannot tell: once the browser
+    // has dropped the lock, a menu opening has no lock left to exit, and a click
+    // in that menu would otherwise lock the pointer again. Handed to the engine
+    // as Module.dhewm3PointerLockWanted, below.
+    const pointerLockWanted = wanted => { wantsLock = wanted; };
+
+    // Escape. While the pointer is locked the browser keeps the key for itself:
+    // it drops the lock and (in Chrome at least) the page never sees the
+    // keydown, so the game would never skip a cinematic or open its menu. A
+    // lock lost while the game still wanted it, with the page still focused, is
+    // that Escape - unless the key did arrive (other browsers), in which case
+    // it already went to the game. The lock comes back on the next click into
+    // the game (takeLock below).
+    let lastEscape = -Infinity;
+    document.addEventListener('keydown', event => {
+        if (event.isTrusted && (event.code === 'Escape' || event.key === 'Escape'))
+            lastEscape = performance.now();
+    }, true);
+    const sendEscape = () => {
+        const target = lockTarget || canvas;
+        for (const type of ['keydown', 'keyup'])
+            target.dispatchEvent(new KeyboardEvent(type, {
+                key: 'Escape', code: 'Escape', keyCode: 27, which: 27,
+                bubbles: true, cancelable: true,
+            }));
+    };
     document.addEventListener('pointerlockchange', () => {
-        // Lost while the game still wants it: the player pressed Escape, which
-        // the browser keeps for itself while the pointer is locked.
-        if (!document.pointerLockElement && wantsLock && !stopped && started) {
-            show('Paused', 'Click to go back to the game');
-            overlay.classList.add('clickable');
-        }
+        if (document.pointerLockElement || !wantsLock || stopped || !started) return;
+        // A moment later, so a keydown the browser does deliver is counted.
+        setTimeout(() => {
+            if (document.pointerLockElement || stopped) return;
+            // Lost to a switch of window or tab rather than to the key.
+            if (!document.hasFocus() || document.visibilityState !== 'visible') return;
+            if (performance.now() - lastEscape < 500) return;
+            sendEscape();
+        }, 50);
+    });
+
+    // In full screen Chromium can let the page have Escape outright (holding it
+    // still leaves full screen), so the lock is not dropped at all.
+    document.addEventListener('fullscreenchange', () => {
+        const keyboard = navigator.keyboard;
+        if (!keyboard || typeof keyboard.lock !== 'function') return;
+        if (document.fullscreenElement) keyboard.lock(['Escape']).catch(() => {});
+        else keyboard.unlock();
     });
     const takeLock = () => {
         if (wantsLock && !document.pointerLockElement && lockTarget) {
@@ -283,6 +323,7 @@
                 flash(text, 0);
         },
         onExit: exited,
+        dhewm3PointerLockWanted: pointerLockWanted,
         onAbort: reason => {
             console.error('aborted: ' + reason);
             exited(1);

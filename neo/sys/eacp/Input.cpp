@@ -28,6 +28,10 @@ arrive as callbacks and want the same treatment.
 
 #include <string>
 
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
 #include "sys/platform.h"
 #include "idlib/containers/List.h"
 #include "idlib/Heap.h"
@@ -1206,7 +1210,29 @@ void GLimp_GrabInput(int flags)
     // GRAB_ENABLETEXTINPUT has nothing to do either, and needs nothing: it
     // exists because SDL will not deliver text events until it is asked to, and
     // eacp puts the characters on every key event.
-    window->setMouseLocked((flags & GRAB_RELATIVEMOUSE) != 0);
+    const auto locked = (flags & GRAB_RELATIVEMOUSE) != 0;
+
+#ifdef __EMSCRIPTEN__
+    // The page (sys/web/index.html) has to know whether the engine still wants
+    // the pointer, which it cannot tell from the lock itself: the browser drops
+    // the lock on Escape, and eacp then has nothing to exit when a menu opens.
+    // Told on each change, so the page re-locks on a click only in game, and
+    // turns a lock lost to Escape into the Escape the browser kept for itself.
+    static auto told = -1;
+
+    if (told != (locked ? 1 : 0))
+    {
+        told = locked ? 1 : 0;
+        EM_ASM(
+            {
+                if (typeof Module['dhewm3PointerLockWanted'] === 'function')
+                    Module['dhewm3PointerLockWanted']($0 !== 0);
+            },
+            told);
+    }
+#endif
+
+    window->setMouseLocked(locked);
 }
 
 // Transcribed from sys/events.cpp, minus the parts that were SDL's. The engine
