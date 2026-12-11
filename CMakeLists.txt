@@ -47,12 +47,50 @@ if(EMSCRIPTEN)
 	set(EACP_WEB_SINGLE_FILE OFF CACHE BOOL "Embed each web app's wasm in its .js, for file://")
 endif()
 
+# Unity (jumbo) builds for the dependencies - eacp, Miro, ESIMD, MakeASound,
+# ResEmbed and imgui-eacp - and never for dhewm3's own targets in neo/. Not for
+# the vendored Dear ImGui either: as one unity source its library comes out
+# 400 KB bigger and the web build's wasm 350 KB bigger, for five files.
+#
+# On by default for the web build, which CI builds from scratch on every push;
+# off for native builds, where a local checkout of a dependency
+# (CPM_<name>_SOURCE) rebuilds faster file by file.
+#
+# Each project's own switch where it has one: those are what their CI builds
+# with, and they keep the per-file exclusions each project makes. They are
+# plain variables, which option() defers to (CMP0077), so they reach the
+# dependencies without being written into the cache.
+if(EMSCRIPTEN)
+	set(_dhewm3_unity_deps_default ON)
+else()
+	set(_dhewm3_unity_deps_default OFF)
+endif()
+option(DHEWM3_UNITY_BUILD_DEPS "Compile the dependencies (not dhewm3 itself) as unity builds" ${_dhewm3_unity_deps_default})
+unset(_dhewm3_unity_deps_default)
+
+if(DHEWM3_UNITY_BUILD_DEPS)
+	set(EACP_UNITY_BUILD ON)
+	set(MIRO_UNITY_BUILD ON)
+	set(ESIMD_UNITY_BUILD ON)
+	set(MAKEASOUND_UNITY_BUILD ON)
+endif()
+
 include(Eacp)
 
 # After Eacp, and not only because it depends on it: its find_package(EACP) has
 # to find CMake/FindEACP.cmake here rather than its own, which fetches a second
 # copy of eacp under a different CPM name.
 include(ImGuiEacp)
+
+# The two libraries with no switch of their own.
+if(DHEWM3_UNITY_BUILD_DEPS)
+	foreach(_dhewm3_dep IN ITEMS ResEmbed imgui-eacp)
+		if(TARGET ${_dhewm3_dep})
+			set_target_properties(${_dhewm3_dep} PROPERTIES UNITY_BUILD ON)
+		endif()
+	endforeach()
+	unset(_dhewm3_dep)
+endif()
 
 # The sound backend. MakeASound is Doom 3's own software mixer (revived) with a
 # software EAX reverb, played through MakeASound's device I/O; OpenAL is OpenAL
