@@ -26,8 +26,16 @@ if(EMSCRIPTEN)
 	set(D3_WEB ON)
 endif()
 
+# iOS and iPadOS (-DCMAKE_SYSTEM_NAME=iOS, Xcode generator): eacp's UIKit host
+# and Metal, the same as macOS above the Sys_ layer. The Sys_ layer is
+# sys/posix/ plus sys/ios/ - macOS's minus AppKit, with the app's sandbox
+# containers for paths. APPLE is set too, so everything Apple-wide applies.
+if(IOS)
+	set(D3_IOS ON)
+endif()
+
 if(NOT APPLE AND NOT WIN32 AND NOT D3_LINUX AND NOT D3_WEB)
-	message(FATAL_ERROR "This fork of dhewm3 supports macOS, Windows, Linux and the web; there is no eacp host for this platform.")
+	message(FATAL_ERROR "This fork of dhewm3 supports macOS, iOS, Windows, Linux and the web; there is no eacp host for this platform.")
 endif()
 
 if(APPLE)
@@ -67,6 +75,13 @@ if(D3_WEB)
 	set(D3XP OFF)
 endif()
 
+# Nor does an iOS app: it may not dlopen code that is not part of its signed
+# bundle, so the game code is compiled into the executable here too.
+if(D3_IOS)
+	set(HARDLINK_GAME ON)
+	set(D3XP OFF)
+endif()
+
 get_property(is_multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
 if(NOT is_multi_config AND NOT CMAKE_BUILD_TYPE)
 	set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Build type" FORCE)
@@ -90,7 +105,10 @@ if(DHEWM3_SOUND_BACKEND STREQUAL "OpenAL" OR DHEWM3_BUILD_REVERB_TEST)
 	include(OpenALSoft)
 endif()
 
-find_package(CURL)
+# The iOS SDK has no libcurl, and a host one found by mistake would not link.
+if(NOT D3_IOS)
+	find_package(CURL)
+endif()
 if(CURL_FOUND)
 	message(STATUS "libcurl found, server downloads enabled")
 else()
@@ -275,7 +293,12 @@ endforeach()
 # Global definitions
 # --------------------------------------------------------------------------- #
 
-if(APPLE)
+if(D3_IOS)
+	# MACOS_X is the engine's "Apple" switch, and everything it guards holds on
+	# iOS too: the localized key names, the machine-spec question, the tty.
+	set(os "ios")
+	add_compile_definitions(MACOS_X=1 D3_IOS=1)
+elseif(APPLE)
 	set(os "macosx")
 	add_compile_definitions(MACOS_X=1)
 elseif(D3_LINUX)
@@ -848,7 +871,13 @@ set(src_sys
 # And the Sys_ layer under it, which is the one thing that is per-host. Both
 # sides are the same 30-odd entry points: paths, directory listings, DLLs, the
 # clock, the console output, the clipboard and the sockets.
-if(APPLE)
+if(D3_IOS)
+	list(APPEND src_sys
+		sys/ios/ios_main.mm
+		sys/posix/posix_net.cpp
+		sys/posix/posix_main.cpp
+	)
+elseif(APPLE)
 	list(APPEND src_sys
 		sys/eacp/Platform.mm
 		sys/posix/posix_net.cpp
@@ -965,7 +994,11 @@ if(CORE)
 	endif()
 
 	if(APPLE)
-		target_link_libraries(dhewm3 PRIVATE "-framework Cocoa")
+		if(D3_IOS)
+			target_link_libraries(dhewm3 PRIVATE "-framework UIKit" "-framework Foundation")
+		else()
+			target_link_libraries(dhewm3 PRIVATE "-framework Cocoa")
+		endif()
 
 		# CMake repeats a static library on the link line whenever a later
 		# entry depends on it, because GNU ld resolves archives in one pass and
@@ -1110,7 +1143,27 @@ if(CORE)
 	# frame-for-frame against a baseline taken without it should not quietly
 	# differ in how it is optimized. The plist is the part we came for, and
 	# CMake/Eacp.cmake is what fills EACP_MACOS_PLIST in.
-	if(APPLE)
+	if(D3_IOS)
+		# eacp's iOS template (its scene delegate is what Apps::run starts the
+		# app from), plus: a landscape-only, full-screen game with no status
+		# bar, and Documents - PATH_BASE, sys/ios/ios_main.mm - shared through
+		# the Files app and Finder, which is how game data gets onto a device.
+		eacp_plist_array(dhewm3_orientations
+			UIInterfaceOrientationLandscapeLeft
+			UIInterfaceOrientationLandscapeRight)
+		eacp_append_plist_xml(dhewm3
+			"\t<key>UISupportedInterfaceOrientations</key>\n\t${dhewm3_orientations}\n")
+		eacp_add_plist_entries(dhewm3
+			UIRequiresFullScreen TRUE
+			UIStatusBarHidden TRUE
+			UIFileSharingEnabled TRUE
+			LSSupportsOpeningDocumentsInPlace TRUE
+			CFBundleDisplayName "dhewm3")
+		set_target_properties(dhewm3 PROPERTIES
+			XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+			MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+			MACOSX_BUNDLE_BUNDLE_VERSION "1")
+	elseif(APPLE)
 		set_target_properties(dhewm3 PROPERTIES
 			MACOSX_BUNDLE_INFO_PLIST "${EACP_MACOS_PLIST}")
 	endif()
