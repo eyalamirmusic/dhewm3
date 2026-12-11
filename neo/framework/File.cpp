@@ -1034,6 +1034,11 @@ idFile_Permanent::~idFile_Permanent
 idFile_Permanent::~idFile_Permanent( void ) {
 	if ( o ) {
 		fclose( o );
+#ifdef __EMSCRIPTEN__
+		if ( mode & ( ( 1 << FS_WRITE ) | ( 1 << FS_APPEND ) ) ) {
+			Sys_SaveFilesSoon();
+		}
+#endif
 	}
 }
 

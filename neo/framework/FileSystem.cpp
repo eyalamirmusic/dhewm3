@@ -951,6 +951,10 @@ void idFileSystemLocal::RemoveFile( const char *relativePath ) {
 	remove( OSPath );
 
 	ClearDirCache();
+
+#ifdef __EMSCRIPTEN__
+	Sys_SaveFilesSoon();
+#endif
 }
 
 /*

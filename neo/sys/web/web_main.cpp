@@ -13,7 +13,9 @@ runtime), and the window, the input, the GPU and the main loop are eacp's
 A page's file system is Emscripten's in-memory one: empty at the start, and
 gone on a reload. The game data is the demo sys/eacp/DemoData.cpp streams into
 it, handed to the engine as fs_cdpath; the base path is an empty directory, so
-the engine's own search finds nothing there and falls back to the demo.
+the engine's own search finds nothing there and falls back to the demo. What
+outlives a reload is sys/web/Storage.js's: the save path (config, savegames)
+is kept in the browser's IndexedDB, and so is a copy of the demo pk4.
 
 ===========================================================================
 */
@@ -72,6 +74,14 @@ void Sys_InitPaths( void ) {
 	mkdir( base_path, 0777 );
 	mkdir( "/home/web_user", 0777 );
 	mkdir( save_path, 0777 );
+}
+
+// sys/web/Storage.js, which mounts save_path from the browser's storage
+// before main() and saves it back when this asks.
+extern "C" void dhewm3_storage_save_soon( void );
+
+void Sys_SaveFilesSoon( void ) {
+	dhewm3_storage_save_soon();
 }
 
 /*

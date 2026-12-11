@@ -434,6 +434,10 @@ extern "C"
 char* dhewm3_demo_resolve_url(const char* defaultUrl, const char* originalUrl);
 void dhewm3_demo_fetch_start(const char* url);
 void dhewm3_demo_fetch_abort();
+
+// sys/web/Storage.js
+int dhewm3_demo_cache_matches(const char* path, const char* version);
+void dhewm3_demo_cache_store(const char* path, const char* version);
 }
 
 // The installer as a stream: the makeself script skipped, the gzip header
@@ -704,6 +708,10 @@ void DemoData::webFinished(std::string error)
     webStream.reset();
     Sys_Printf("Unpacked the Doom 3 demo to %s\n", pk4Path(directory).c_str());
     current = Stage::ready;
+
+    // Checked whole by now, so a copy in the browser's storage is safe to start
+    // from on the next visit.
+    dhewm3_demo_cache_store(pk4Path(directory).c_str(), installerVersion);
 }
 
 #endif // __EMSCRIPTEN__
@@ -716,10 +724,17 @@ DemoData::DemoData()
     usingDemo = true;
 
 #ifdef __EMSCRIPTEN__
-    // The page's in-memory file system: empty on every load, so the demo is
-    // always fetched, and nothing about it is kept (eacp's OnlineResources
-    // folder would be no more lasting).
+    // The page's in-memory file system, empty on every load but for the copy
+    // of the pk4 sys/web/Storage.js may have put back from the browser's
+    // storage before main(). One of another version is not used.
     directory = FilePath {"/dhewm3-demo"};
+
+    if (File {pk4Path(directory)}.exists()
+        && !dhewm3_demo_cache_matches(pk4Path(directory).c_str(), installerVersion))
+    {
+        auto error = std::error_code {};
+        std::filesystem::remove(toStdPath(pk4Path(directory)), error);
+    }
 #else
     directory = OnlineResources::get().getDirectory();
 #endif

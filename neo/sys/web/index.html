@@ -13,7 +13,9 @@
 
   Query parameters: demoUrl=<url> overrides where the Doom 3 demo is fetched
   from (see neo/sys/web/DemoFetch.js); arg=<argument>, repeated, is passed to
-  the engine (e.g. ?arg=%2Bset&arg=com_showFPS&arg=1).
+  the engine (e.g. ?arg=%2Bset&arg=com_showFPS&arg=1); clearCache=1 deletes
+  the demo kept in the browser, clearCache=all the settings and savegames too
+  (neo/sys/web/Storage.js).
 -->
 <style>
   :root { color-scheme: dark; }
@@ -117,9 +119,10 @@
     <button id="play" class="hidden" type="button">Click to play</button>
     <div id="note">
       The game data is the free Doom 3 demo (id Software), downloaded from its
-      original host when the game starts - about 485 MB, every time the page is
-      loaded, since nothing is stored between visits. Runs on WebGPU: a recent
-      Chrome or Edge on a desktop is the safest bet.
+      original host the first time the game starts - about 485 MB - and then
+      kept in this browser, with your settings and savegames, for the next visit
+      (<a id="clear" href="?clearCache=1">delete the stored demo</a>). Runs on
+      WebGPU: a recent Chrome or Edge on a desktop is the safest bet.
       <a href="https://github.com/dhewm/dhewm3">dhewm3</a> is GPL software.
     </div>
   </div>
@@ -285,6 +288,15 @@
     };
     overlay.addEventListener('click', begin);
 
+    // Keeps the page's other parameters (demoUrl, arg) on the way.
+    $('clear').addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const url = new URL(location.href);
+        url.searchParams.set('clearCache', '1');
+        location.href = url.href;
+    });
+
     fullscreen.addEventListener('click', () => {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         else document.documentElement.requestFullscreen().catch(() => {});
@@ -309,6 +321,7 @@
 
     const params = new URLSearchParams(location.search);
     const args = params.getAll('arg');
+    let demoStored = false;
 
     window.addEventListener('error', e => console.error('page error: ' + e.message));
     window.addEventListener('unhandledrejection', e => console.error('unhandled rejection: ' + e.reason));
@@ -330,13 +343,22 @@
         },
         onRuntimeInitialized: () => {
             if (stopped) return;
-            show('Ready', 'The demo data downloads in the background.');
+            show('Ready', demoStored ? 'The demo data was read from this browser\'s storage.'
+                                     : 'The demo data downloads in the background.');
             play.classList.remove('hidden');
             overlay.classList.add('clickable');
         },
-        // From the demo download (neo/sys/web/DemoFetch.js).
+        // From the demo download (neo/sys/web/DemoFetch.js) and the copy of it
+        // kept in the browser (neo/sys/web/Storage.js).
         dhewm3DemoStatus: (kind, info) => {
-            if (kind === 'error')
+            if (kind === 'cache-load')
+                show('Reading the demo from this browser\'s storage', '', info);
+            else if (kind === 'cache-hit')
+                demoStored = true;
+            else if (kind === 'cache-error')
+                flash('The demo could not be kept in this browser (' + info +
+                      '); it will be downloaded again next time.');
+            else if (kind === 'error')
                 flash('The Doom 3 demo could not be downloaded: ' + info +
                       '. Click the game to try again.', 0);
             else if (kind === 'retry')

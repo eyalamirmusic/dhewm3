@@ -282,6 +282,12 @@ const char *	Sys_TimeStampToStr( ID_TIME_T timeStamp );
 
 bool			Sys_GetPath(sysPath_t type, idStr &path);
 
+#ifdef __EMSCRIPTEN__
+// The web build keeps fs_savepath in the browser's storage (sys/web/Storage.js);
+// called once a file was written or removed, so it is saved there shortly after.
+void			Sys_SaveFilesSoon( void );
+#endif
+
 // use fs_debug to verbose Sys_ListFiles
 // returns -1 if directory was not found (the list is cleared)
 int				Sys_ListFiles( const char *directory, const char *extension, idList<class idStr> &list );

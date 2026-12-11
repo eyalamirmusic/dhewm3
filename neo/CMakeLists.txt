@@ -1003,6 +1003,14 @@ if(CORE)
 		set_property(TARGET dhewm3 APPEND PROPERTY
 			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/DemoFetch.js")
 
+		# What the page keeps between visits (sys/web/Storage.js): the config
+		# and savegames in an IDBFS mount, the demo pk4 in IndexedDB.
+		target_link_options(dhewm3 PRIVATE
+			-lidbfs.js
+			"SHELL:--js-library \"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/Storage.js\"")
+		set_property(TARGET dhewm3 APPEND PROPERTY
+			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/Storage.js")
+
 		# Where the page streams the demo installer from. Its own host sends no
 		# CORS headers, so this is a relay that does: tools/web-proxy/ is a
 		# Cloudflare Worker for exactly that file. The page can override it at
