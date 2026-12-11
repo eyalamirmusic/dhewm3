@@ -1,6 +1,6 @@
 # dhewm3 - a Doom 3 source port, on the eacp platform layer.
 #
-# This fork supports macOS, Windows, Linux and the web (WebAssembly, Emscripten).
+# This fork supports macOS, iOS, Windows, Linux and the web (WebAssembly, Emscripten).
 # The actual buildsystem lives in neo/, this file just wires it up so that
 # `cmake -B build` works from the repository root.
 
@@ -17,6 +17,15 @@ if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_SYSTEM_NAME
 		AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET}
 		AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
 	set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
+
+# The same for iOS (-DCMAKE_SYSTEM_NAME=iOS): eacp's floor, 15.0, which is also
+# Xcode 27's simulator floor. Left empty, the app would require the iOS of the
+# SDK that built it and refuse to install on anything older.
+if(CMAKE_SYSTEM_NAME STREQUAL "iOS"
+		AND NOT DEFINED ENV{IPHONEOS_DEPLOYMENT_TARGET}
+		AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+	set(CMAKE_OSX_DEPLOYMENT_TARGET "15.0" CACHE STRING "Minimum iOS version")
 endif()
 
 project(dhewm3
