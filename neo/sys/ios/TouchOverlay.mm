@@ -40,6 +40,8 @@ on a phone.
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <map>
 
 #include "sys/eacp/Touch.h"
@@ -148,7 +150,7 @@ struct Finger
     UIView* stick;
     UIView* knob;
 
-    std::map<UITouch*, Finger> fingers;
+    std::map<const void*, Finger> fingers;
     BOOL runOn;
     BOOL shown;
     BOOL inGame;
@@ -307,54 +309,94 @@ struct Finger
     return [self pointInside:point withEvent:event] ? self : nil;
 }
 
+// A finger, by whatever identifies it: a UITouch, or the self-test's own keys
+// (DHEWM3_IOS_TOUCH_SELFTEST, below), which drive these same three methods.
+- (void)fingerDown:(const void*)key at:(CGPoint)point
+{
+    D3TouchButton* button = [self buttonAt:point];
+
+    if (button == runButton)
+    {
+        runOn = !runOn;
+        [runButton setLit:runOn];
+        dhewm3_touch_action(DHEWM3_TOUCH_RUN, runOn ? 1 : 0);
+        return;
+    }
+
+    if (button != nil)
+    {
+        auto finger = Finger {};
+        finger.kind = FingerKind::button;
+        finger.action = button.action;
+        finger.looks = button.action == DHEWM3_TOUCH_FIRE;
+        finger.last = point;
+        fingers[key] = finger;
+        [button setLit:YES];
+        dhewm3_touch_action(button.action, 1);
+        return;
+    }
+
+    if (!inGame)
+        return;
+
+    if (![self hasStickFinger] && point.x < self.bounds.size.width * stickZone)
+    {
+        auto finger = Finger {};
+        finger.kind = FingerKind::stick;
+        finger.origin = point;
+        fingers[key] = finger;
+        stick.center = point;
+        stick.alpha = 1.0;
+        knob.transform = CGAffineTransformIdentity;
+        return;
+    }
+
+    auto finger = Finger {};
+    finger.kind = FingerKind::look;
+    finger.last = point;
+    fingers[key] = finger;
+}
+
+- (void)fingerMoved:(const void*)key to:(CGPoint)point
+{
+    auto found = fingers.find(key);
+
+    if (found == fingers.end())
+        return;
+
+    auto& finger = found->second;
+
+    if (finger.kind == FingerKind::stick)
+    {
+        [self moveStick:finger to:point];
+    }
+    else if (finger.kind == FingerKind::look || finger.looks)
+    {
+        const CGFloat dx = point.x - finger.last.x;
+        const CGFloat dy = point.y - finger.last.y;
+        finger.last = point;
+
+        if (dx != 0.0 || dy != 0.0)
+            dhewm3_touch_look((float) (dx * lookScale), (float) (dy * lookScale));
+    }
+}
+
+- (void)fingerUp:(const void*)key
+{
+    auto found = fingers.find(key);
+
+    if (found == fingers.end())
+        return;
+
+    const auto finger = found->second;
+    fingers.erase(found);
+    [self releaseFinger:finger];
+}
+
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
 {
     for (UITouch* touch in touches)
-    {
-        const auto point = [touch locationInView:self];
-        D3TouchButton* button = [self buttonAt:point];
-
-        if (button == runButton)
-        {
-            runOn = !runOn;
-            [runButton setLit:runOn];
-            dhewm3_touch_action(DHEWM3_TOUCH_RUN, runOn ? 1 : 0);
-            continue;
-        }
-
-        if (button != nil)
-        {
-            auto finger = Finger {};
-            finger.kind = FingerKind::button;
-            finger.action = button.action;
-            finger.looks = button.action == DHEWM3_TOUCH_FIRE;
-            finger.last = point;
-            fingers[touch] = finger;
-            [button setLit:YES];
-            dhewm3_touch_action(button.action, 1);
-            continue;
-        }
-
-        if (!inGame)
-            continue;
-
-        if (![self hasStickFinger] && point.x < self.bounds.size.width * stickZone)
-        {
-            auto finger = Finger {};
-            finger.kind = FingerKind::stick;
-            finger.origin = point;
-            fingers[touch] = finger;
-            stick.center = point;
-            stick.alpha = 1.0;
-            knob.transform = CGAffineTransformIdentity;
-            continue;
-        }
-
-        auto finger = Finger {};
-        finger.kind = FingerKind::look;
-        finger.last = point;
-        fingers[touch] = finger;
-    }
+        [self fingerDown:(__bridge const void*) touch at:[touch locationInView:self]];
 }
 
 - (void)moveStick:(const Finger&)finger to:(CGPoint)point
@@ -387,29 +429,7 @@ struct Finger
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
 {
     for (UITouch* touch in touches)
-    {
-        auto found = fingers.find(touch);
-
-        if (found == fingers.end())
-            continue;
-
-        auto& finger = found->second;
-        const auto point = [touch locationInView:self];
-
-        if (finger.kind == FingerKind::stick)
-        {
-            [self moveStick:finger to:point];
-        }
-        else if (finger.kind == FingerKind::look || finger.looks)
-        {
-            const CGFloat dx = point.x - finger.last.x;
-            const CGFloat dy = point.y - finger.last.y;
-            finger.last = point;
-
-            if (dx != 0.0 || dy != 0.0)
-                dhewm3_touch_look((float) (dx * lookScale), (float) (dy * lookScale));
-        }
-    }
+        [self fingerMoved:(__bridge const void*) touch to:[touch locationInView:self]];
 }
 
 - (void)releaseFinger:(const Finger&)finger
@@ -434,16 +454,7 @@ struct Finger
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
 {
     for (UITouch* touch in touches)
-    {
-        auto found = fingers.find(touch);
-
-        if (found == fingers.end())
-            continue;
-
-        const auto finger = found->second;
-        fingers.erase(found);
-        [self releaseFinger:finger];
-    }
+        [self fingerUp:(__bridge const void*) touch];
 }
 
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event
@@ -500,9 +511,107 @@ struct Finger
 
         for (D3TouchButton* button in buttons)
             button.hidden = button.gameOnly && !game;
+
+        if (game)
+            [self startSelfTestIfAsked];
     }
 
     haveState = YES;
+}
+
+/*
+    DHEWM3_IOS_TOUCH_SELFTEST=1 in the environment (simctl launch passes
+    SIMCTL_CHILD_DHEWM3_IOS_TOUCH_SELFTEST=1 on) plays a fixed sequence of
+    fingers through fingerDown/fingerMoved/fingerUp the first time the player
+    is in game: the stick pushed forward, fire held and dragged to aim, a drag
+    on the look area, a jump and a weapon switch. The Simulator has no way to
+    inject touches from the command line, so this is how the controls' path
+    into the engine is exercised without a finger; UIKit's own delivery of a
+    touch to this view is the one part it does not cover. Each step prints a
+    line, and with +set in_debugInput 1 the engine prints every key the touch
+    feed presses and releases.
+*/
+- (void)startSelfTestIfAsked
+{
+    static bool ran = false;
+    const char* flag = getenv("DHEWM3_IOS_TOUCH_SELFTEST");
+
+    if (ran || flag == nullptr || flag[0] != '1')
+        return;
+
+    ran = true;
+
+    static char stickKey, fireKey, lookKey, tapKey;
+    const void* stickFinger = &stickKey;
+    const void* fireFinger = &fireKey;
+    const void* lookFinger = &lookKey;
+    const void* tapFinger = &tapKey;
+
+    __weak D3TouchOverlay* weakSelf = self;
+
+    auto after = [weakSelf](double seconds, const char* what, void (^step)(D3TouchOverlay*)) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) (seconds * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),
+                       ^{
+                           D3TouchOverlay* overlay = weakSelf;
+
+                           if (overlay == nil)
+                               return;
+
+                           if (what[0] != '\0')
+                           {
+                               printf("touch selftest: %s\n", what);
+                               fflush(stdout);
+                           }
+                           step(overlay);
+                       });
+    };
+
+    auto centre = [](UIView* view) { return view.center; };
+
+    const CGPoint stickAt = centre(stick);
+    D3TouchButton* fire = nil;
+    D3TouchButton* jump = nil;
+    D3TouchButton* next = nil;
+
+    for (D3TouchButton* button in buttons)
+    {
+        if (button.action == DHEWM3_TOUCH_FIRE)
+            fire = button;
+        else if (button.action == DHEWM3_TOUCH_JUMP)
+            jump = button;
+        else if (button.action == DHEWM3_TOUCH_NEXT_WEAPON)
+            next = button;
+    }
+
+    const CGPoint fireAt = centre(fire);
+    const CGPoint jumpAt = centre(jump);
+    const CGPoint nextAt = centre(next);
+    const CGPoint lookAt = CGPointMake(self.bounds.size.width * 0.65, self.bounds.size.height * 0.45);
+
+    after(3.0, "stick down", ^(D3TouchOverlay* o) { [o fingerDown:stickFinger at:stickAt]; });
+    after(3.2, "stick pushed forward (full)", ^(D3TouchOverlay* o) {
+        [o fingerMoved:stickFinger to:CGPointMake(stickAt.x, stickAt.y - stickRadius)];
+    });
+    after(3.4, "fire held", ^(D3TouchOverlay* o) { [o fingerDown:fireFinger at:fireAt]; });
+    after(3.6, "fire dragged 40pt left to aim", ^(D3TouchOverlay* o) {
+        [o fingerMoved:fireFinger to:CGPointMake(fireAt.x - 40.0, fireAt.y)];
+    });
+    after(6.0, "fire released", ^(D3TouchOverlay* o) { [o fingerUp:fireFinger]; });
+    after(6.2, "stick released", ^(D3TouchOverlay* o) { [o fingerUp:stickFinger]; });
+    after(6.4, "look drag down", ^(D3TouchOverlay* o) { [o fingerDown:lookFinger at:lookAt]; });
+    for (int i = 1; i <= 10; ++i)
+    {
+        after(6.4 + i * 0.03, i == 10 ? "look dragged 120pt right" : "", ^(D3TouchOverlay* o) {
+            [o fingerMoved:lookFinger to:CGPointMake(lookAt.x + 12.0 * i, lookAt.y)];
+        });
+    }
+    after(6.9, "look drag up", ^(D3TouchOverlay* o) { [o fingerUp:lookFinger]; });
+    after(7.2, "jump tapped", ^(D3TouchOverlay* o) { [o fingerDown:tapFinger at:jumpAt]; });
+    after(7.35, "jump released", ^(D3TouchOverlay* o) { [o fingerUp:tapFinger]; });
+    after(7.6, "next weapon tapped", ^(D3TouchOverlay* o) { [o fingerDown:tapFinger at:nextAt]; });
+    after(7.75, "next weapon released", ^(D3TouchOverlay* o) { [o fingerUp:tapFinger]; });
+    after(8.0, "done", ^(D3TouchOverlay*) {});
 }
 
 @end
