@@ -18,12 +18,12 @@ dhewm 3 on eacp - the application object Apps::run<T>() owns.
 
 namespace dhewm3
 {
-// r_mode 5, dhewm3's default, and the size R_InitOpenGL will ask for once the
+// r_mode 15, dhewm3's default, and the size R_InitOpenGL will ask for once the
 // engine is the one opening the window. A fixed number rather than a share of
 // the display, because it is the engine's cvar that owns this and the window
 // is about to start being sized from it.
-constexpr auto defaultWindowWidth = 1024;
-constexpr auto defaultWindowHeight = 768;
+constexpr auto defaultWindowWidth = 1920;
+constexpr auto defaultWindowHeight = 1080;
 
 inline Graphics::WindowOptions windowOptions()
 {

@@ -172,14 +172,14 @@ void Sys_Shutdown( void ) {
 Sys_GetSystemRam
 
 In megabytes. A page cannot ask, and what the engine does with the answer is
-pick com_machineSpec - so this is what wasm32 can address for the engine, less
-the demo pk4 that sits in the in-memory file system beside it: enough for
-"High", not "Ultra", whose uncompressed textures a 4 GB address space would
-feel.
+pick com_machineSpec - so this is chosen to land on "Ultra", the default the
+desktop builds get too. Its uncompressed textures share the 4 GB wasm32 can
+address with the demo pk4 in the in-memory file system; anyone short of memory
+can still pick a lower preset in the menu.
 ================
 */
 int Sys_GetSystemRam( void ) {
-	return 768;
+	return 1024;
 }
 
 /*
