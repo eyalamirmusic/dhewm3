@@ -40,14 +40,15 @@
     position: fixed;
     inset: 0;
     display: flex;
-    align-items: center;
-    justify-content: center;
+    overflow-y: auto;
     background: rgba(0, 0, 0, 0.72);
     z-index: 10;
   }
   #overlay.hidden { display: none; }
   #overlay.clickable { cursor: pointer; }
-  #panel { max-width: 560px; padding: 32px; text-align: center; }
+  /* margin: auto centres the panel, and unlike align-items: center keeps its
+     top reachable by scrolling when a short window cannot fit it. */
+  #panel { max-width: 560px; margin: auto; padding: 32px; text-align: center; }
   #panel h1 { margin: 0 0 6px; font-size: 30px; letter-spacing: 0.04em; color: #fff; }
   #panel h1 span { color: #c22a1a; }
   #message { margin: 18px 0 10px; font-size: 18px; color: #fff; }
@@ -76,6 +77,17 @@
   #play.hidden { display: none; }
   #note { margin-top: 26px; font-size: 12.5px; color: #888; }
   #note a { color: #aaa; }
+  #credits {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px solid #333;
+    font-size: 12.5px;
+    color: #888;
+    overflow-wrap: anywhere;
+  }
+  #credits p { margin: 0 0 8px; }
+  #credits p:last-child { margin-bottom: 0; }
+  #credits a { color: #aaa; }
   #toast {
     position: fixed;
     left: 50%;
@@ -124,6 +136,21 @@
       (<a id="clear" href="?clearCache=1">delete the stored demo</a>). Runs on
       WebGPU: a recent Chrome or Edge on a desktop is the safest bet.
       <a href="https://github.com/dhewm/dhewm3">dhewm3</a> is GPL software.
+    </div>
+    <div id="credits">
+      <p>
+        dhewm3 Ported to WASM and Mac/Windows/Linux by Eyal Amir to test the
+        cross platform libraries
+        <a href="https://github.com/eyalamirmusic/eacp" target="_blank" rel="noopener">eacp</a>
+        (graphics) and
+        <a href="https://github.com/eyalamirmusic/MakeASound" target="_blank" rel="noopener">MakeASound</a>
+        (audio).<br>
+        <a href="https://github.com/eyalamirmusic/dhewm3" target="_blank" rel="noopener">https://github.com/eyalamirmusic/dhewm3</a>
+      </p>
+      <p>
+        Original source is here:<br>
+        <a href="https://github.com/dhewm/dhewm3" target="_blank" rel="noopener">https://github.com/dhewm/dhewm3</a>
+      </p>
     </div>
   </div>
 </div>
@@ -287,6 +314,11 @@
         takeLock();
     };
     overlay.addEventListener('click', begin);
+
+    // A link on the overlay (the credits, the note) opens its page and leaves
+    // the game where it was, rather than also counting as the click to play.
+    for (const link of overlay.querySelectorAll('a'))
+        link.addEventListener('click', event => event.stopPropagation());
 
     // Keeps the page's other parameters (demoUrl, arg) on the way.
     $('clear').addEventListener('click', event => {
