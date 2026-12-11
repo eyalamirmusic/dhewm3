@@ -171,7 +171,7 @@ Sys_DoStartProcess
 There is no starting another process on iOS.
 ==================
 */
-void Sys_DoStartProcess( const char *exeName, bool dofork = true ) {
+void Sys_DoStartProcess( const char *exeName, bool dofork ) {
 	common->Printf( "Sys_DoStartProcess: not available on iOS (%s)\n", exeName );
 }
 
