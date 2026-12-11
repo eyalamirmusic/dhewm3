@@ -1023,19 +1023,23 @@ if(CORE)
 		# The site: <build>/site holds exactly what a static host serves -
 		# index.html (ours, sys/web/index.html: the click to play, the loading
 		# bar, the WebGPU check; eacp's generic dhewm3.html stays behind in the
-		# build tree), dhewm3.js and dhewm3.wasm. .github/workflows/pages.yml
-		# deploys that folder.
+		# build tree), touch.js (the on-screen controls index.html loads on
+		# phones and tablets), dhewm3.js and dhewm3.wasm.
+		# .github/workflows/pages.yml deploys that folder.
 		set(web_site_dir "${CMAKE_BINARY_DIR}/site")
 		add_custom_command(TARGET dhewm3 POST_BUILD
 			COMMAND ${CMAKE_COMMAND} -E make_directory "${web_site_dir}"
 			COMMAND ${CMAKE_COMMAND} -E copy_if_different
 				"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/index.html"
+				"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/touch.js"
 				"$<TARGET_FILE:dhewm3>"
 				"$<TARGET_FILE_DIR:dhewm3>/$<TARGET_FILE_BASE_NAME:dhewm3>.wasm"
 				"${web_site_dir}"
 			VERBATIM)
 		set_property(TARGET dhewm3 APPEND PROPERTY
 			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/index.html")
+		set_property(TARGET dhewm3 APPEND PROPERTY
+			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/touch.js")
 	else()
 		# What sys/win32/ needs and eacp does not already bring: the sockets and
 		# the adapter table for win_net.cpp, the shell for Sys_GetPath's

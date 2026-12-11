@@ -536,5 +536,7 @@
     load().catch(error => stop('Could not load the engine', String(error && error.message || error)));
 })();
 </script>
+<!-- On-screen touch controls, on phones and tablets only (?touch=1 forces them on). -->
+<script src="touch.js"></script>
 </body>
 </html>

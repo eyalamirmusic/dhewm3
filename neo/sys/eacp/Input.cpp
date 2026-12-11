@@ -159,11 +159,15 @@ idList<MousePoll> mousePolls;
 // with keyOwners, to decide which feed a press or a release is taken from.
 bool buttonStates[K_LAST_KEY] = {};
 
-// The two producers (Input.h): the view's callbacks, and GameInput.
+// The two producers (Input.h): the view's callbacks, and GameInput - plus, on
+// the web, the page's on-screen touch controls (sys/web/touch.js), which press
+// what they press whatever the mode, because they are only shown in the mode
+// they belong to.
 enum class Feed : unsigned char
 {
     view,
-    gameInput
+    gameInput,
+    touch
 };
 
 // Which feed delivered the press of each held key, and so the only feed whose
@@ -205,7 +209,7 @@ void pushKeyEvent(int key, bool down)
 
 const char* feedName(Feed feed)
 {
-    return feed == Feed::gameInput ? "GameInput" : "view";
+    return feed == Feed::gameInput ? "GameInput" : feed == Feed::touch ? "touch" : "view";
 }
 
 void debugKey(int key, bool down, Feed feed, const char* note)
@@ -1696,6 +1700,317 @@ void Sys_SetRumble(int, int, int)
 {
 }
 
+#ifdef __EMSCRIPTEN__
+/*
+================================================================================
+
+    the page's touch controls
+
+    sys/web/touch.js draws a stick, a look area and buttons over the canvas on
+    phones and tablets, and calls these. A browser on a phone has no pointer
+    lock and nothing for GameInput to read, and touches synthesized into mouse
+    and key events would have to get past both feeds' rules - so the controls
+    reach the queue directly, as a third feed with the same ownership rule:
+    a touch release only lets go of what a touch press pressed.
+
+    The stick is reported as the left stick of a gamepad, which is what makes
+    it analog: idUsercmdGen scales the movement by how far it is pushed, after
+    joy_deadZone. The buttons are named by the binding they stand for and press
+    whichever key carries it, so a player's own bindings are honoured.
+
+================================================================================
+*/
+
+extern idCVar joy_deadZone; // framework/UsercmdGen.cpp
+
+namespace
+{
+// -1..1 each way, y pointing down (up is forward, as on a gamepad). Reported to
+// idUsercmdGen once the stick has been touched; never before, so a page that
+// shows no controls feeds the engine nothing new.
+float touchStickX = 0.0f;
+float touchStickY = 0.0f;
+bool touchStickUsed = false;
+
+// The actions touch.js has buttons for, by index; nullptr is Escape, which is
+// pressed as the key itself rather than looked up (it is what opens and
+// closes the menu, skips a cinematic and closes the PDA, whatever is bound).
+const char* const touchBindings[] = {
+    nullptr,      // 0 menu / Escape
+    "_attack",    // 1 fire, and the click for the GUIs in the world
+    "_moveup",    // 2 jump
+    "_movedown",  // 3 crouch
+    "_impulse13", // 4 reload
+    "_impulse14", // 5 next weapon
+    "_impulse15", // 6 previous weapon
+    "_impulse11", // 7 flashlight
+    "_impulse19", // 8 PDA
+    "_speed",     // 9 run
+};
+
+constexpr auto numTouchActions = (int) std::size(touchBindings);
+
+// Which key each held action pressed, so its release lets go of the same key
+// even if the bindings changed in between.
+int touchHeldKeys[numTouchActions] = {};
+
+// A press or release from the touch feed: whatever the mode, but never a key
+// another feed holds, and never a release of a key it did not press.
+void touchKey(int key, bool down)
+{
+    if (key <= 0 || key >= K_LAST_KEY)
+        return;
+
+    if (down ? buttonStates[key] : (!buttonStates[key] || keyOwners[key] != Feed::touch))
+        return;
+
+    debugKey(key, down, Feed::touch, "");
+    keyOwners[key] = Feed::touch;
+
+    auto action = 0;
+
+    switch (key)
+    {
+        case K_MOUSE1: action = M_ACTION1; break;
+        case K_MOUSE2: action = M_ACTION2; break;
+        case K_MOUSE3: action = M_ACTION3; break;
+        default: break;
+    }
+
+    if (action == 0)
+    {
+        pushKeyEvent(key, down);
+        return;
+    }
+
+    // A mouse button, queued and polled the way mouseButtonChanged does it.
+    auto event = sysEvent_t {};
+
+    event.evType = SE_KEY;
+    event.evValue = key;
+    event.evValue2 = down ? 1 : 0;
+
+    pushEvent(event);
+
+    buttonStates[key] = down;
+    mousePolls.Append(MousePoll {action, down ? 1 : 0});
+}
+
+// The key a binding is on - the first one, as the keyboard has it - or, with
+// nothing bound to it, a spare key bound to it now (K_AUX1 and up, which no
+// keyboard or mouse here can press), so a button never does nothing.
+int touchKeyForAction(int index)
+{
+    const auto* binding = touchBindings[index];
+
+    if (binding == nullptr)
+        return K_ESCAPE;
+
+    // The mouse buttons first, so fire is MOUSE1 - the button the GUIs expect -
+    // rather than CTRL, which the modifier polling also has a say over.
+    for (auto key = (int) K_MOUSE1; key <= (int) K_MOUSE8; ++key)
+    {
+        if (idKeyInput::KeyIsBoundTo(key, binding))
+            return key;
+    }
+
+    for (auto key = 1; key < K_LAST_KEY; ++key)
+    {
+        // Not the wheel, which has no held state, nor the touch stick's own.
+        if ((key >= K_MOUSE1 && key <= K_MWHEELUP) || (key >= K_JOY_STICK1_UP && key <= K_LAST_JOY))
+            continue;
+
+        if (idKeyInput::KeyIsBoundTo(key, binding))
+            return key;
+    }
+
+    // Not contiguous in keyNum_t, hence the table; one per action.
+    static const int spareKeys[] = {K_AUX1, K_AUX2, K_AUX3, K_AUX4, K_AUX5, K_AUX6,
+                                    K_AUX7, K_AUX8, K_AUX9, K_AUX10, K_AUX11, K_AUX12};
+    static_assert(std::size(spareKeys) >= std::size(touchBindings));
+
+    const auto spare = spareKeys[index];
+
+    idKeyInput::SetBinding(spare, binding);
+    common->Printf("touch: nothing was bound to %s, bound %s to it\n",
+                   binding,
+                   idKeyInput::KeyNumToString(spare, false));
+
+    return spare;
+}
+
+// The stick moves through the four keys of the gamepad's left stick, which
+// have no bindings by default.
+void bindTouchStick()
+{
+    const struct
+    {
+        int key;
+        const char* binding;
+    } stick[] = {
+        {K_JOY_STICK1_UP, "_forward"},
+        {K_JOY_STICK1_DOWN, "_back"},
+        {K_JOY_STICK1_LEFT, "_moveleft"},
+        {K_JOY_STICK1_RIGHT, "_moveright"},
+    };
+
+    for (const auto& direction: stick)
+    {
+        const auto* current = idKeyInput::GetBinding(direction.key);
+
+        if (current == nullptr || current[0] == '\0')
+            idKeyInput::SetBinding(direction.key, direction.binding);
+    }
+}
+} // namespace
+
+extern "C" {
+
+// What the page needs to know to show the right controls, as bits: 1 the
+// engine takes input, 2 the player is in game (relative mouse: the world, a
+// GUI in it, or the PDA), 4 a menu is open, 8 the console is down.
+EMSCRIPTEN_KEEPALIVE int dhewm3_touch_state()
+{
+    if (!dhewm3::Input::engineWantsInput())
+        return 0;
+
+    auto state = 1;
+
+    if (inRelativeMouseMode)
+        state |= 2;
+    if (sessLocal.GetActiveMenu() != nullptr)
+        state |= 4;
+    if (console->Active())
+        state |= 8;
+
+    return state;
+}
+
+// One of touchBindings, pressed or released.
+EMSCRIPTEN_KEEPALIVE void dhewm3_touch_action(int index, int down)
+{
+    if (!dhewm3::Input::engineWantsInput() || index < 0 || index >= numTouchActions)
+        return;
+
+    if (down != 0)
+    {
+        if (touchHeldKeys[index] != 0)
+            return;
+
+        const auto key = touchKeyForAction(index);
+
+        // Held by another feed (or another button on the same key): nothing
+        // to press, and nothing for this button's release to let go of.
+        if (key <= 0 || key >= K_LAST_KEY || buttonStates[key])
+            return;
+
+        touchHeldKeys[index] = key;
+        touchKey(key, true);
+    }
+    else
+    {
+        const auto key = touchHeldKeys[index];
+
+        touchHeldKeys[index] = 0;
+        touchKey(key, false);
+    }
+}
+
+// Mouse look, in the engine's mouse units (touch.js scales its CSS pixels).
+// Only in game: in a menu the pointer is a position, dhewm3_touch_pointer's.
+EMSCRIPTEN_KEEPALIVE void dhewm3_touch_look(float dx, float dy)
+{
+    if (!dhewm3::Input::engineWantsInput() || !inRelativeMouseMode)
+        return;
+
+    dhewm3::Input::relativeMotion(dx, dy);
+}
+
+// The stick, x and y in -1..1 with its length at most 1, past touch.js's own
+// dead zone (0 is centred). Stretched here so that the engine's dead zone,
+// which it applies again, starts at the stick's first movement.
+EMSCRIPTEN_KEEPALIVE void dhewm3_touch_stick(float x, float y)
+{
+    if (!dhewm3::Input::engineWantsInput())
+        return;
+
+    if (!touchStickUsed)
+    {
+        touchStickUsed = true;
+        bindTouchStick();
+    }
+
+    const auto length = idMath::Sqrt(x * x + y * y);
+
+    if (length <= 0.0001f)
+    {
+        touchStickX = touchStickY = 0.0f;
+        return;
+    }
+
+    const auto deadZone = idMath::ClampFloat(0.0f, 0.9f, joy_deadZone.GetFloat());
+    const auto stretched = idMath::ClampFloat(0.0f, 1.0f, deadZone + (1.0f - deadZone) * length);
+
+    touchStickX = x / length * stretched;
+    touchStickY = y / length * stretched;
+}
+
+// A finger as the mouse in a menu: where it is, in CSS pixels from the
+// canvas's top left, and phase 0 for down (move there, press), 1 for a move,
+// 2 for up (move there, release). The release is let through in game too, so
+// a menu that closes under the finger does not leave the button held.
+//
+// This is the mouse's own path, the view feed's mouseMotion and mouseButton,
+// as a left button: out of game that feed takes presses, the settings menu
+// (ImGui) gets first refusal as it does for a mouse, and the motion lands
+// ahead of the press, so a tap clicks where the finger is.
+EMSCRIPTEN_KEEPALIVE void dhewm3_touch_pointer(float x, float y, int phase)
+{
+    if (!dhewm3::Input::engineWantsInput())
+        return;
+
+    auto event = MouseEvent {};
+
+    event.pos = {x, y};
+    event.downPos = event.pos;
+    event.button = MouseButton::Left;
+
+    if (!inRelativeMouseMode)
+    {
+        dhewm3::Input::mouseMotion(event);
+
+        if (phase == 0)
+            dhewm3::Input::mouseButton(event, true);
+    }
+
+    if (phase == 2)
+        dhewm3::Input::mouseButton(event, false);
+}
+
+} // extern "C"
+
+int Sys_PollJoystickInputEvents(int)
+{
+    // The touch stick, both axes every time once it has been used: the engine
+    // keeps the last value it was told, and it is two events.
+    return touchStickUsed ? 2 : 0;
+}
+
+int Sys_ReturnJoystickInputEvent(const int n, int& action, int& value)
+{
+    if (!touchStickUsed || n < 0 || n > 1)
+        return 0;
+
+    action = n == 0 ? J_AXIS_LEFT_X : J_AXIS_LEFT_Y;
+    value = (int) ((n == 0 ? touchStickX : touchStickY) * 32767.0f);
+
+    return 1;
+}
+
+void Sys_EndJoystickInputEvents()
+{
+}
+#else
 int Sys_PollJoystickInputEvents(int)
 {
     return 0;
@@ -1709,6 +2024,7 @@ int Sys_ReturnJoystickInputEvent(const int, int&, int&)
 void Sys_EndJoystickInputEvents()
 {
 }
+#endif
 
 // Read by idUsercmdGenLocal::MakeCurrent (framework/UsercmdGen.cpp:922) to know
 // whether a cursor GUI is swallowing the gamepad's face buttons. There is no
