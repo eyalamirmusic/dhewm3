@@ -15,7 +15,10 @@
   from (see neo/sys/web/DemoFetch.js); arg=<argument>, repeated, is passed to
   the engine (e.g. ?arg=%2Bset&arg=com_showFPS&arg=1); clearCache=1 deletes
   the demo kept in the browser, clearCache=all the settings and savegames too
-  (neo/sys/web/Storage.js).
+  (neo/sys/web/Storage.js); gpuFallback=1 starts with the Low graphics preset
+  (what the page reloads with when the GPU device was lost);
+  simulateGpuLoss=<seconds> destroys the GPU device that long after it came
+  up, to try that out.
 -->
 <style>
   :root { color-scheme: dark; }
@@ -355,6 +358,92 @@
     const args = params.getAll('arg');
     let demoStored = false;
 
+    // ---- a lost GPU device: one restart with the Low preset ----------------
+    // A browser can take the WebGPU device back after handing it out - on
+    // Linux most often for memory, which Ultra's uncompressed textures at
+    // 1920x1080 need a lot of. eacp's pre-js (its CMake/Web/WebGPU.js) asks for
+    // the adapter and the device before main(); the wraps below see what it
+    // gets. A device lost for any reason but a destroy() on the way out reloads
+    // the page with gpuFallback=1, which sets Module.dhewm3LowGraphics: the
+    // engine then takes the Low preset (at 1280x720) before its renderer
+    // starts and writes it to the config, where the menu can raise it again
+    // (neo/framework/Common.cpp, neo/sys/web/web_main.cpp). Lost again in that
+    // start, it stops with an error rather than reloading once more.
+    //
+    // simulateGpuLoss=<seconds> destroys the device that long after it came up
+    // (it stays in the address, so the start after the reload loses it too and
+    // shows the error); dhewm3SimulateGpuLoss() in the console does it at once.
+    const lowGraphics = params.get('gpuFallback') === '1';
+    if (lowGraphics) {
+        // Once: from here on the config has it, and a reload starts as usual.
+        const url = new URL(location.href);
+        url.searchParams.delete('gpuFallback');
+        history.replaceState(history.state, '', url.href);
+    }
+
+    let gpuDevice = null;
+    let gpuLost = false;
+    let simulatedLoss = false;
+
+    const gpuFailed = why => {
+        if (stopped) return;
+        stop('No WebGPU device',
+             'The browser has WebGPU but did not hand out a GPU device (' + why + '). It may be ' +
+             'turned off for this GPU or driver (chrome://gpu tells), or its GPU process may have ' +
+             'crashed: reloading the page or restarting the browser can help.');
+    };
+
+    const deviceLost = info => {
+        if (stopped || gpuLost) return;
+        if (info.reason === 'destroyed' && !simulatedLoss) return; // ours, on the way out
+        gpuLost = true;
+        const why = info.message || info.reason || 'no reason given';
+        console.error('dhewm3: the WebGPU device was lost (' + info.reason + '): ' + info.message);
+        if (document.pointerLockElement) document.exitPointerLock();
+        if (lowGraphics) {
+            stop('The graphics device was lost again',
+                 'The browser took the GPU away even with the Low graphics settings (' + why + '). ' +
+                 'Closing other tabs or programs that use the GPU and reloading the page may help.');
+            return;
+        }
+        stop('The graphics device was lost',
+             'The browser took the GPU away (' + why + '), probably for lack of memory. ' +
+             'Restarting with the Low graphics settings...');
+        const url = new URL(location.href);
+        url.searchParams.set('gpuFallback', '1');
+        setTimeout(() => location.replace(url.href), 2000);
+    };
+
+    const simulateGpuLoss = () => {
+        if (!gpuDevice) return false;
+        simulatedLoss = true;
+        gpuDevice.destroy();
+        return true;
+    };
+    window.dhewm3SimulateGpuLoss = simulateGpuLoss;
+    const simulateAfter = Number(params.get('simulateGpuLoss')) || 0;
+
+    const requestAdapter = navigator.gpu.requestAdapter;
+    navigator.gpu.requestAdapter = function(...rest) {
+        return requestAdapter.apply(this, rest).then(adapter => {
+            if (!adapter) gpuFailed('no adapter');
+            return adapter;
+        });
+    };
+    if (typeof GPUAdapter === 'function') {
+        const requestDevice = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = function(...rest) {
+            return requestDevice.apply(this, rest).then(device => {
+                if (device) {
+                    gpuDevice = device;
+                    device.lost.then(deviceLost);
+                    if (simulateAfter > 0) setTimeout(simulateGpuLoss, simulateAfter * 1000);
+                }
+                return device;
+            });
+        };
+    }
+
     window.addEventListener('error', e => console.error('page error: ' + e.message));
     window.addEventListener('unhandledrejection', e => console.error('unhandled rejection: ' + e.reason));
 
@@ -364,19 +453,27 @@
         print: text => console.log(text),
         printErr: text => {
             console.error(text);
-            if (/^WebGPU: (no device|the device was lost)/.test(text))
+            if (/^WebGPU: no device/.test(text))
+                gpuFailed(text.replace(/^WebGPU: no device: /, ''));
+            else if (/^WebGPU: the device was lost/.test(text) && !gpuLost)
                 flash(text, 0);
         },
         onExit: exited,
         dhewm3PointerLockWanted: pointerLockWanted,
+        dhewm3LowGraphics: lowGraphics, // read by neo/sys/web/web_main.cpp
         onAbort: reason => {
             console.error('aborted: ' + reason);
             exited(1);
         },
         onRuntimeInitialized: () => {
             if (stopped) return;
-            show('Ready', demoStored ? 'The demo data was read from this browser\'s storage.'
-                                     : 'The demo data downloads in the background.');
+            const lowNote = lowGraphics
+                ? 'The GPU device was lost, so dhewm3 restarted with the Low graphics settings ' +
+                  'at 1280x720; they can be raised again in Settings > System. '
+                : '';
+            show('Ready', lowNote + (demoStored ? 'The demo data was read from this browser\'s storage.'
+                                                : 'The demo data downloads in the background.'));
+            if (lowGraphics) flash('Graphics reduced to Low after the GPU device was lost', 15000);
             play.classList.remove('hidden');
             overlay.classList.add('clickable');
         },

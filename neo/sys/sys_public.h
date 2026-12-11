@@ -291,6 +291,11 @@ void			Sys_SaveFilesSoon( void );
 // fades the sound out, and back in once the page's thread is free again.
 // Without it the browser repeats the last audio block for as long as it blocks.
 void			Sys_FadeOutSoundWhileBlocked( void );
+
+// True when the page restarted the engine because the GPU device was lost
+// (sys/web/index.html): the engine then switches to the Low preset before the
+// renderer starts, and keeps it in the config like a choice made in the menu.
+bool			Sys_ForceLowGraphics( void );
 #endif
 
 // use fs_debug to verbose Sys_ListFiles

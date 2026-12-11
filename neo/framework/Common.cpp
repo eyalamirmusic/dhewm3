@@ -3176,6 +3176,21 @@ void idCommonLocal::InitGame( void ) {
 	// if any archived cvars are modified after this, we will trigger a writing of the config file
 	cvarSystem->ClearModifiedFlags( CVAR_ARCHIVE );
 
+#ifdef __EMSCRIPTEN__
+	// The page restarted the engine after the browser took its GPU device away
+	// (most likely for memory): the Low preset before the renderer comes up, at
+	// 1280x720 rather than the preset's 640x480, which a 16:9 page would
+	// letterbox - the textures are where the memory goes. After
+	// ClearModifiedFlags, so the next frame writes it to the config and it
+	// stays until the player picks another in the menu.
+	if ( Sys_ForceLowGraphics() ) {
+		Printf( "The GPU device was lost last time: using the Low quality preset at 1280x720\n" );
+		com_machineSpec.SetInteger( 0 );
+		Com_ExecMachineSpec_f( args );
+		cvarSystem->SetCVarInteger( "r_mode", 9, CVAR_ARCHIVE ); // 1280x720
+	}
+#endif
+
 	// init the user command input code
 	usercmdGen->Init();
 
@@ -3228,6 +3243,12 @@ void idCommonLocal::InitGame( void ) {
 	if ( sysDetect ) {
 		SetMachineSpec();
 		Com_ExecMachineSpec_f( args );
+#ifdef __EMSCRIPTEN__
+		// the Low preset just put r_mode back to 3; keep the fallback's 1280x720
+		if ( Sys_ForceLowGraphics() ) {
+			cvarSystem->SetCVarInteger( "r_mode", 9, CVAR_ARCHIVE );
+		}
+#endif
 		cvarSystem->SetCVarInteger( "s_numberOfSpeakers", 6 );
 		cmdSystem->BufferCommandText( CMD_EXEC_NOW, "s_restart\n" );
 		cmdSystem->ExecuteCommandBuffer();

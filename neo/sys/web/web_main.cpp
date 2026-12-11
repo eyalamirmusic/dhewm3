@@ -179,7 +179,28 @@ can still pick a lower preset in the menu.
 ================
 */
 int Sys_GetSystemRam( void ) {
-	return 1024;
+	// With no config.spec yet the engine picks the preset from this, after the
+	// one Sys_ForceLowGraphics asked for, so it has to agree.
+	return Sys_ForceLowGraphics() ? 256 : 1024;
+}
+
+/*
+================
+Sys_ForceLowGraphics
+
+Module.dhewm3LowGraphics, which sys/web/index.html sets when it reloaded the
+page because the browser lost the WebGPU device (most often for want of
+memory, which Ultra's uncompressed textures at 1920x1080 ask a lot of). Set for
+that one start only: what it does is written to the config, which the player
+can change in the menu as usual.
+================
+*/
+EM_JS( int, dhewm3_force_low_graphics, ( void ), {
+	return Module['dhewm3LowGraphics'] ? 1 : 0;
+} );
+
+bool Sys_ForceLowGraphics( void ) {
+	return dhewm3_force_low_graphics() != 0;
 }
 
 /*
