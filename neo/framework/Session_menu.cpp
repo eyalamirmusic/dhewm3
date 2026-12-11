@@ -969,6 +969,19 @@ void idSessionLocal::HandleMainMenuCommands( const char *menuCommand ) {
 				guiActive->SetStateInt( "com_machineSpec", com_machineSpec.GetInteger() );
 				guiActive->StateChanged( com_frameTime );
 				cmdSystem->BufferCommandText( CMD_EXEC_NOW, "execMachineSpec\n" );
+#ifdef __EMSCRIPTEN__
+				// The demo's main menu (the only one the web build ever has) never
+				// sends "video restart": its Apply only says the changes "take
+				// effect the next time you run Doom 3", i.e. when the saved config
+				// is read at startup. A page's config lives in an in-memory file
+				// system that a reload throws away, so on the web that next time
+				// never comes and the new quality was never seen. Apply it now,
+				// the way the full game's Apply does. No "cvar write render"
+				// first: the demo menu's choices update their cvars live, and
+				// writing them back here could undo the r_mode execMachineSpec
+				// just set before the menu has read it.
+				cmdSystem->BufferCommandText( CMD_EXEC_NOW, "vid_restart\n" );
+#endif
 			}
 
 			if ( idStr::Icmp( vcmd, "restart" )  == 0) {
