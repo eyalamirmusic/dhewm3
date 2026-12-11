@@ -6,6 +6,19 @@
 
 cmake_minimum_required(VERSION 3.21)
 
+# The oldest macOS the build runs on. Set before project(), where CMake's Darwin
+# module would otherwise create the entry empty and every binary would target
+# the SDK of the machine that built it; eacp and MakeASound only fill it in when
+# it is empty, so they keep this. A -DCMAKE_OSX_DEPLOYMENT_TARGET=... or the
+# MACOSX_DEPLOYMENT_TARGET environment variable still wins. APPLE is not known
+# yet here, so this goes by the host, minus cross builds (the web build).
+if(CMAKE_HOST_APPLE AND NOT DEFINED CMAKE_SYSTEM_NAME
+		AND NOT CMAKE_TOOLCHAIN_FILE MATCHES "Emscripten"
+		AND NOT DEFINED ENV{MACOSX_DEPLOYMENT_TARGET}
+		AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+	set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
+endif()
+
 project(dhewm3
 	VERSION 1.5.5
 	DESCRIPTION "A source port of Doom 3"
