@@ -45,19 +45,33 @@ namespace {
 	data on hand to verify the retail entry; game/delta3 is a mid/late map that
 	is mostly fighting.
 
-	No setviewpos: the demo map's start already has an enemy (zsec_pistol_2)
-	about 450 units away, the monsters are spread over the level behind doors
-	and scripted triggers (many are spawned hidden), so a teleport would skip
-	the scripting that releases them rather than land next to them.
+	The demo map's own start is a poor place to begin, though: the player
+	arrives by elevator in a basement whose doors are locked for good, and the
+	only way on is a ceiling hatch that opens (and lowers its ladder) only once
+	zsec_pistol_2 is dead *and* the player then steps into one small trigger
+	under it (trigger_once_15, which the zsec's death merely arms). Miss that
+	and nothing visible happens - players get stuck there. After the hatch comes
+	a crawl through a ventilation shaft whose floor gives way, dropping the
+	player into the Manifest Control Office.
+
+	So the demo entry starts the map normally (its info_player_start still runs
+	the level's start events - objectives, radio chatter, the "devmap" weapons)
+	and then moves the player to where that drop lands, in the office, facing
+	its door. Nothing past that point depends on the basement or the vent: none
+	of their triggers target anything beyond them. The way on is ordinary doors
+	that open as the player walks up, and opening the first one wakes a zsec
+	shotgunner behind it. A retail spawn position is not set, for lack of data
+	to check one against.
 */
 struct MapChoice {
 	const char* probe; // a file that is there only with this data
 	const char* map;   // what `devmap` is given
+	const char* spawn; // `setviewpos` arguments (view x y z, yaw), or nullptr for the map's start
 };
 
 const MapChoice mapChoices[] = {
-	{ "maps/game/demo_mars_city2.map", "game/demo_mars_city2" }, // the demo
-	{ "maps/game/delta3.map",          "game/delta3" },          // retail Doom 3
+	{ "maps/game/demo_mars_city2.map", "game/demo_mars_city2", "-900 -2110 200 100" }, // the demo
+	{ "maps/game/delta3.map",          "game/delta3",          nullptr },              // retail Doom 3
 };
 
 const int hotKey = K_F8;
@@ -72,11 +86,11 @@ bool IsOpen()
 	return ( D3::ImGuiHooks::GetOpenWindowsMask() & D3::ImGuiHooks::D3_ImGuiWin_QuickStart ) != 0;
 }
 
-const char* PickMap()
+const MapChoice* PickMap()
 {
 	for ( const MapChoice& choice : mapChoices ) {
 		if ( fileSystem->FindFile( choice.probe, false ) != FIND_NO ) {
-			return choice.map;
+			return &choice;
 		}
 	}
 	return nullptr;
@@ -166,20 +180,26 @@ void Start()
 {
 	Hide();
 
-	const char* map = PickMap();
-	if ( map == nullptr ) {
+	const MapChoice* choice = PickMap();
+	if ( choice == nullptr ) {
 		common->Warning( "Quick Start: none of its maps is installed (see mapChoices in framework/QuickStart.cpp)" );
 		return;
 	}
 
-	common->Printf( "Quick Start: devmap %s, then give all\n", map );
+	common->Printf( "Quick Start: devmap %s, then give all%s%s\n", choice->map,
+		choice->spawn != nullptr ? " and setviewpos " : "", choice->spawn != nullptr ? choice->spawn : "" );
 
 	// devmap rather than map: it fires the level's "devmap" trigger (weapons
-	// for the demo) and skips the autosave. Both commands go through the
-	// command buffer, and devmap loads the level synchronously, so give all
-	// runs once the player exists.
-	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "devmap %s\n", map ) );
+	// for the demo) and skips the autosave, which would otherwise record the
+	// map's start rather than the spawn below. All of the commands go through
+	// the command buffer, and devmap loads the level synchronously, so the rest
+	// runs once the player exists and the level's start events have been set
+	// off from its info_player_start.
+	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "devmap %s\n", choice->map ) );
 	cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "give all\n" );
+	if ( choice->spawn != nullptr ) {
+		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, va( "setviewpos %s\n", choice->spawn ) );
+	}
 }
 
 #ifndef IMGUI_DISABLE
