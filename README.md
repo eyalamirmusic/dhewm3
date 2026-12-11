@@ -133,22 +133,27 @@ Homebrew keeps openal-soft keg-only, but CMake finds it anyway - the buildsystem
 
 `CMAKE_OSX_ARCHITECTURES` is set nowhere in this fork, so the two-liner above builds
 natively for the machine it runs on, which is what you want while developing. A
-**universal** build is not something this fork has been shown to produce: it would need
-a universal OpenAL Soft (Homebrew ships single-architecture libraries) *and* a universal
-eacp, and the second has not been tried. If you ask for one anyway:
+**universal** build works: a Release build with `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`
+has been built and run locally on Apple Silicon, natively and under Rosetta. Either way
+the binaries need macOS 11.0 or newer (`CMAKE_OSX_DEPLOYMENT_TARGET`, `11.0` by default).
+
+Only the OpenAL sound backend (`-DDHEWM3_SOUND_BACKEND=OpenAL`) needs more for a
+universal build: a universal OpenAL Soft, since Homebrew ships single-architecture
+libraries:
 
 ```
 cmake -S /path/to/openal-soft -B build-openal -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
       -DCMAKE_INSTALL_PREFIX=$PWD/deps
 cmake --build build-openal --parallel && cmake --install build-openal
 
-cmake -B build -DCMAKE_PREFIX_PATH=$PWD/deps -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+cmake -B build -DDHEWM3_SOUND_BACKEND=OpenAL -DCMAKE_PREFIX_PATH=$PWD/deps -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 cmake --build build --parallel
 ```
 
 CMake checks at configure time that OpenAL is universal when you ask for two
-architectures, rather than letting the linker fail with something cryptic. See
-[.github/workflows/macos.yml](.github/workflows/macos.yml) for the exact commands CI uses.
+architectures, rather than letting the linker fail with something cryptic. CI builds
+only the web version
+([.github/workflows/pages.yml](.github/workflows/pages.yml)), not the native ones.
 
 Once it's built you can run it right there:
 
