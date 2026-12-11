@@ -1,13 +1,35 @@
 # ABOUT
 
-_dhewm 3_ is a _Doom 3_ GPL source port. **This fork targets macOS and Windows**, and
-renders through Metal and Direct3D 12 rather than OpenGL. The port is complete; its
-step-by-step record lives in git history at `git show b2212f9:plan.md`.
+_dhewm 3_ is a _Doom 3_ GPL source port. **This fork runs on macOS, Windows, Linux and
+in the browser (WebAssembly)**, on the [eacp](https://github.com/eyalamirmusic/eacp)
+platform layer, and renders through Metal, Direct3D 12, Vulkan and WebGPU rather than
+OpenGL. Its step-by-step record lives in git history at `git show b2212f9:plan.md`.
+
+**This fork is hosted at:** https://github.com/eyalamirmusic/dhewm3
+
+**Play the Doom 3 demo in your browser:** https://eyalamirmusic.github.io/dhewm3/ (needs WebGPU)
+
+## Supported platforms
+
+| Platform | Renderer | Sys_ layer | Status |
+| -------- | -------- | ---------- | ------ |
+| macOS 11.0+ (arm64, x86_64, universal) | Metal | `sys/posix/` + `sys/eacp/Platform.mm` | supported, tested; not built by CI |
+| Windows 10+ (x86_64, arm64) | Direct3D 12 | `sys/win32/` | supported, tested; not built by CI |
+| Linux (X11 or Wayland) | Vulkan | `sys/posix/` + `sys/linux/` | supported, tested; not built by CI |
+| Web (wasm32, Emscripten) | WebGPU | `sys/posix/` + `sys/web/` | built and deployed by CI |
+
+eacp owns the window, the input, the GPU and the main loop on all four; only the Sys_
+layer underneath differs. CI ([.github/workflows/pages.yml](.github/workflows/pages.yml))
+builds only the web version and publishes it to GitHub Pages; the native builds are not
+built by CI. Any other platform is rejected at configure time.
 
 The goal of _dhewm 3_ is bring _DOOM 3_ to all suitable platforms.
 
 Bugs present in the original _DOOM 3_ will be fixed (when identified) without
 altering the original gameplay.
+
+The links below are **upstream** dhewm3's. Upstream's releases, FAQ and issue tracker
+are about upstream's OpenGL builds, not this fork.
 
 **The official homepage is:** https://dhewm3.org
 
@@ -15,7 +37,7 @@ altering the original gameplay.
 
 **Mod SDK for dhewm3:**  https://github.com/dhewm/dhewm3-sdk
 
-**The project is hosted at:** https://github.com/dhewm
+**Upstream is hosted at:** https://github.com/dhewm
 
 **Download the latest release:** https://github.com/dhewm/dhewm3/releases/latest
 
@@ -30,28 +52,41 @@ Compared to the original _DOOM 3_, the changes of _dhewm 3_ worth mentioning are
 
 - 64-bit port
 - [eacp](https://github.com/eyalamirmusic/eacp) for low-level OS support and input handling,
-  and Metal / Direct3D 12 for rendering. Upstream dhewm3 uses SDL and OpenGL; this fork
-  deleted both. There is one renderer, not two: the shaders are written once against
-  eacp's shader graph and it emits MSL or HLSL.
-- OpenAL for audio output, all OS-specific audio backends are gone
-- OpenAL EFX for EAX reverb effects (read: EAX-like sound effects on all platforms/hardware)
+  and Metal / Direct3D 12 / Vulkan / WebGPU for rendering, in place of upstream's
+  platform layer and OpenGL renderer. There is one renderer, not several: the shaders are
+  written once against eacp's shader graph and it emits each backend's shading language.
+- Two sound backends, chosen at configure time with `DHEWM3_SOUND_BACKEND`:
+  - `MakeASound` (the default): Doom 3's own software mixer, revived, with a software
+    EAX reverb, played through [MakeASound](https://github.com/eyalamirmusic/MakeASound)'s
+    device I/O. It does not need or link OpenAL.
+  - `OpenAL`: OpenAL Soft doing the mixing, spatialization (with HRTF) and EFX reverb
+    (EAX-like sound effects on all platforms/hardware).
+- A browser build: WebAssembly + WebGPU, which streams the free Doom 3 demo into the page,
+  keeps settings, savegames and the demo data between visits, and has on-screen touch
+  controls on phones and tablets
 - Better support for widescreen (and arbitrary display resolutions)
 - A build system based on CMake
 
-One of upstream's features is compiled but does nothing on this fork, because it was
-SDL's: **gamepad support**.
+One of upstream's features is compiled but does nothing on this fork, because it came
+with upstream's platform layer: **gamepad support** (eacp has no controller module to
+build it on). The web
+build's touch stick reuses the gamepad's left-stick keys, so `joy_deadZone` applies to
+it.
 
-Neither host has an **early console window** or reads a **terminal**. Upstream's Windows
-build had `win_syscon.cpp`, a window that showed the log before the renderer came up;
-upstream's POSIX build read the tty it was started from, with tab completion and
-history. The macOS host lost the second when it stopped being a terminal program, and
-the Windows host has neither: `Sys_ShowConsole` is a no-op and `Sys_ConsoleInput`
-returns nothing on both. The game's own console, on the tilde key, is unaffected; a
-fatal error puts up a message box on Windows so that it is not silent. The log is
-`Documents/My Games/dhewm3/dhewm3log.txt` on Windows and
-`Library/Application Support/dhewm3/dhewm3log.txt` on macOS.
+No host has an **early console window**: upstream's Windows build had `win_syscon.cpp`,
+a window that showed the log before the renderer came up, and this fork's
+`Sys_ShowConsole` is a no-op everywhere. Reading the **terminal** (`in_tty`, with tab
+completion and history) is still in `sys/posix/`, so macOS and Linux read the tty they
+are started from, when there is one (not when the app is launched from Finder or a
+desktop launcher). Windows does not read a terminal, and the web build has no stdin at
+all. The game's own console, on the tilde key, is unaffected;
+a fatal error puts up a message box on Windows so that it is not silent. The log is
+`Documents/My Games/dhewm3/dhewm3log.txt` on Windows,
+`Library/Application Support/dhewm3/dhewm3log.txt` on macOS and
+`~/.local/share/dhewm3/dhewm3log.txt` (or `$XDG_DATA_HOME/dhewm3/`) on Linux.
 
-See [Changelog.md](./Changelog.md) for a more complete changelog.
+See [Changelog.md](./Changelog.md) for upstream dhewm3's more complete changelog (it
+does not cover this fork's port; git history does).
 
 
 # GENERAL NOTES
@@ -77,18 +112,26 @@ See [Configuration.md](./Configuration.md) for dhewm3-specific configuration.
 
 ## Compiling
 
-This fork supports **macOS** and **Windows**. The build system is
-[CMake](http://cmake.org/) 3.21 or newer.
+This fork builds for **macOS**, **Windows**, **Linux** and the **web** (Emscripten). The
+build system is [CMake](http://cmake.org/) 3.21 or newer, and **3.31 or newer** for the
+default `MakeASound` sound backend (CMake stops with an error otherwise; use
+`-DDHEWM3_SOUND_BACKEND=OpenAL` on an older one). Always configure from the repository
+root, not from `neo/`.
 
-Required libraries are not part of the tree:
+Fetched by CMake ([CPM](https://github.com/cpm-cmake/CPM.cmake)) rather than installed:
 
-- [OpenAL Soft](https://openal-soft.org/) (Apple's and Creative's OpenAL are made of fail).
-  Installed on macOS; on Windows CMake fetches and builds it, unless it finds an
-  installed one first.
+- [eacp](https://github.com/eyalamirmusic/eacp) (its `develop` branch), the platform layer;
+  point `CPM_eacp_SOURCE` at a local checkout to build against one.
+- [MakeASound](https://github.com/eyalamirmusic/MakeASound) (its `develop` branch), for the
+  default sound backend; `CPM_MakeASound_SOURCE` likewise.
+
+Optional libraries, not part of the tree:
+
+- [OpenAL Soft](https://openal-soft.org/) (Apple's and Creative's OpenAL are made of fail),
+  only with `-DDHEWM3_SOUND_BACKEND=OpenAL` (or `-DDHEWM3_BUILD_REVERB_TEST=ON`). Found
+  through Homebrew on macOS; on Windows and Linux CMake fetches and builds it, unless it
+  finds an installed one first.
 - libcurl (optional, required for server downloads)
-
-[eacp](https://github.com/eyalamirmusic/eacp) is fetched by CMake (CPM) rather than
-installed; point `CPM_eacp_SOURCE` at a local checkout to build against one.
 
 The build is the usual CMake two-liner, run from the root of the repository:
 
@@ -97,23 +140,32 @@ cmake -B build
 cmake --build build --parallel
 ```
 
-The results end up in `build/neo/`: `dhewm3.app` (or `dhewm3.exe`), plus the `base`
-and `d3xp` game libraries next to it.
+The results end up in `build/neo/`: `dhewm3.app` (or `dhewm3.exe`, or `dhewm3` on
+Linux), plus the `base` and `d3xp` game libraries next to it. With a multi-config
+generator (the Visual Studio one on Windows) they go one level deeper, in
+`build/neo/<Config>/`; see [Windows](#windows). The web build is
+different, see [Web (WebAssembly)](#web-webassembly) below.
 
 There is no game data in the build. Started without any, dhewm3 downloads the free
 Doom 3 demo on its first run instead - 463 MB, with a progress bar in the window -
 unpacks `demo00.pk4` into its own Resources folder
 (`~/Library/Application Support/dhewm3/Resources` on macOS,
-`%APPDATA%\dhewm3\Resources` on Windows), and runs on that from then on. Pointed at
-the retail game, as below, it downloads nothing.
+`%APPDATA%\dhewm3\Resources` on Windows,
+`~/.local/share/dhewm3/Resources` (or `$XDG_DATA_HOME/dhewm3/Resources`) on Linux),
+and runs on that from then on. Pointed at
+the retail game, as below, it downloads nothing. The web build streams the same demo
+into the page, see below.
 
 Useful options (pass as `-DOPTION=VALUE` to the first command):
 
 | Option | Default | Meaning |
 | ------ | ------- | ------- |
 | `CMAKE_OSX_ARCHITECTURES` | unset (native) | which architectures to build for |
+| `DHEWM3_SOUND_BACKEND` | `MakeASound` | the sound backend: `MakeASound` (software mixer) or `OpenAL` |
 | `CMAKE_PREFIX_PATH` | - | where to look for OpenAL Soft |
 | `CPM_eacp_SOURCE` | - | build against a local eacp checkout instead of fetching one |
+| `CPM_MakeASound_SOURCE` | - | build against a local MakeASound checkout instead of fetching one |
+| `DHEWM3_UNITY_BUILD_DEPS` | `ON` for web, `OFF` otherwise | compile the dependencies (not dhewm3 itself) as unity builds |
 | `BASE` / `D3XP` | `ON` | build the Doom 3 / Resurrection of Evil game code |
 | `HARDLINK_GAME` | `OFF` | link the game code into the executable instead of separate libraries |
 | `ASAN` / `UBSAN` | `OFF` | build with the Address / Undefined Behavior Sanitizer |
@@ -122,10 +174,12 @@ Run `cmake -LH -B build` for the full list.
 
 ### macOS
 
-Install the dependencies with [Homebrew](https://brew.sh):
+Install CMake with [Homebrew](https://brew.sh), plus openal-soft if you want the OpenAL
+sound backend:
 
 ```
-brew install cmake openal-soft
+brew install cmake
+brew install openal-soft   # only for -DDHEWM3_SOUND_BACKEND=OpenAL
 ```
 
 Homebrew keeps openal-soft keg-only, but CMake finds it anyway - the buildsystem asks
@@ -167,30 +221,36 @@ that contains `base/` with `pak000.pk4` to `pak008.pk4`.*
 ### Windows
 
 Direct3D 12, so Windows 10 or newer, on x86_64 or arm64. What you need is a C++20
-compiler and CMake; there are no dependencies to install, because the two things the
-build cannot find on Windows - eacp and OpenAL Soft - it fetches and builds itself.
-MSVC and clang-cl are both fine, and the two-liner above is the whole of it:
+compiler, CMake and Git (CPM uses it to fetch eacp and MakeASound); there are no
+dependencies to install, because what the build needs - eacp, MakeASound, and OpenAL
+Soft with the OpenAL backend - it fetches and builds itself. MSVC and clang-cl are both
+fine. Plain `cmake -B build` picks the Visual Studio generator, which needs no developer
+prompt; it is multi-config, so say which configuration to build:
 
 ```
 cmake -B build
-cmake --build build --parallel
+cmake --build build --parallel --config Release
 ```
 
-`build/neo/dhewm3.exe`, with `base.dll`, `d3xp.dll` and `OpenAL32.dll` beside it. Run it
-from anywhere:
+`build\neo\Release\dhewm3.exe`, with `base.dll` and `d3xp.dll` beside it (and
+`OpenAL32.dll` with the OpenAL backend). Without `--config` it is a Debug build, in
+`build\neo\Debug\`. Run it from anywhere:
 
 ```
-build\neo\dhewm3.exe +set fs_basepath C:\path\to\your\doom3
+build\neo\Release\dhewm3.exe +set fs_basepath C:\path\to\your\doom3
 ```
+
+Ninja (`cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release`) works too, but has to be run
+from a Visual Studio developer prompt; the output is then in `build\neo\` itself.
 
 It finds the game data on its own if you do not say: next to the executable first, then
 a retail install's registry entry, then Steam's. With none of those it downloads the
 demo, as above.
 
-The one place the two hosts differ that you might notice is `sys/win32/`: it is the
+The one place the hosts differ that you might notice is `sys/win32/`: it is the
 Sys_ layer, the same thirty-odd entry points `sys/posix/posix_main.cpp` answers for
-macOS. Everything above it - the window, the input, the frame, the renderer - is shared,
-which is the point of the eacp host.
+macOS, Linux and the web. Everything above it - the window, the input, the frame, the
+renderer - is shared, which is the point of the eacp host.
 
 If the game dies a few seconds into a level with `eacp: no pipeline for state ...`
 filling the log, the D3D12 device was removed and the log says why just above it. That
@@ -205,6 +265,57 @@ WARP is the D3D12 reference implementation and is far too slow to play on, but i
 right - so anything that misbehaves on a GPU and behaves there is the driver. Virtual
 GPUs (Parallels, VMware, some remote-desktop stacks) are where this actually comes up;
 see the port's plan at `git show b2212f9:plan.md`, Phase 2 step 11.
+
+### Linux
+
+Vulkan, on X11 or Wayland, through eacp's Linux host. You need a C++20 compiler (GCC or
+Clang), CMake, and the development packages eacp's Linux backend builds against -
+Vulkan, Wayland (client, protocols, `wayland-scanner`, libdecor), xkbcommon, the xcb
+libraries, FreeType, HarfBuzz and fontconfig; eacp's `Docs/Linux.md` and `Dockerfile`
+list them. libcurl is optional, as everywhere. Then the two-liner above, and:
+
+```
+./build/neo/dhewm3 +set fs_basepath /path/to/your/doom3/
+```
+
+Without `fs_basepath` the game data is looked for next to the executable, and with none
+there it downloads the demo to `~/.local/share/dhewm3/Resources`, as above. Config and
+savegames go to `$XDG_CONFIG_HOME/dhewm3` and `$XDG_DATA_HOME/dhewm3` (`~/.config/dhewm3`
+and `~/.local/share/dhewm3` by default).
+
+### Web (WebAssembly)
+
+dhewm3 compiled to wasm32 with [Emscripten](https://emscripten.org/) and drawn with
+WebGPU, so it needs a browser with WebGPU; the page checks for it before it starts. It
+is single-threaded, with no sockets and no dynamic libraries: the game code is linked
+into the executable, and only the base game is built (no Resurrection of Evil). It
+plays the free Doom 3 demo, streamed into the page when it
+starts; the config, the savegames and the demo data are kept in the browser (IndexedDB)
+between visits. On phones and tablets the page draws on-screen touch controls.
+
+This is the build CI makes: [.github/workflows/pages.yml](.github/workflows/pages.yml)
+builds it on every push to `master` and deploys it to GitHub Pages, at
+https://eyalamirmusic.github.io/dhewm3/. With
+[emsdk](https://github.com/emscripten-core/emsdk) installed and activated (CI uses
+Emscripten 7.0.0) and Ninja, the same build is:
+
+```
+cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+  -DEACP_WEB_SINGLE_FILE=OFF
+cmake --build build --target dhewm3
+```
+
+`build/site/` then holds exactly what a static host serves: `index.html` (from
+`neo/sys/web/`), `touch.js`, `dhewm3.js` and `dhewm3.wasm`. Serve that folder over
+HTTP from `localhost` (any static file server will do) and open it in the browser.
+
+The demo installer's own host sends no CORS headers, so the page fetches it through a
+relay: `tools/web-proxy/` is a Cloudflare Worker for exactly that one file, and its
+README says how to deploy it. The page fetches from the `DHEWM3_WEB_DEMO_URL` CMake
+cache variable (by default the deployed Worker); a `?demoUrl=...` query parameter
+overrides it at run time. The relay answers the GitHub Pages origin and `localhost` /
+`127.0.0.1`, so a local build works against the default.
 
 ## Contributing
 
@@ -332,7 +443,7 @@ POSSIBILITY OF SUCH DAMAGE.
 
 ## miniz
 
-Linked from eacp (`ThirdParty/miniz`), which this fork builds against; `src/framework/miniz/minizconf.h` is minizip's.
+Linked from eacp (`ThirdParty/miniz`), which this fork builds against; `neo/framework/miniz/minizconf.h` is minizip's.
 
 The MIT License (MIT)
 
@@ -361,7 +472,7 @@ THE SOFTWARE.
 
 ## IO on .zip files using minizip
 
-src/framework/minizip/*
+neo/framework/minizip/*
 
 Copyright (C) 1998-2010 Gilles Vollant (minizip) ( http://www.winimage.com/zLibDll/minizip.html )
 

@@ -1,6 +1,6 @@
 # dhewm3 - a Doom 3 source port, on the eacp platform layer.
 #
-# Supported targets: macOS, Windows and Linux.
+# Supported targets: macOS, Windows, Linux and the web (WebAssembly, Emscripten).
 # Everything is driven from the repository root, see ../CMakeLists.txt.
 
 # dhewm3 used to be configured by pointing CMake at neo/ directly. That still half-works

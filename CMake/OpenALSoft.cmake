@@ -1,13 +1,15 @@
-# OpenAL Soft - the only sound backend this port has.
+# OpenAL Soft - for the optional OpenAL sound backend
+# (-DDHEWM3_SOUND_BACKEND=OpenAL) and the reverb test; the default MakeASound
+# backend neither needs nor links it.
 #
-# The two hosts get it from different places, and neither of them is "the system
+# The hosts get it from different places, and none of them is "the system
 # OpenAL": macOS ships one, but it is deprecated and puts its headers in OpenAL/
 # rather than the AL/ that dhewm3 (and every other openal-soft user) includes,
 # and Windows ships none at all.
 #
 # So: macOS asks Homebrew where the keg-only openal-soft lives and finds its
-# CMake config package there, and Windows - which has no package manager the
-# buildsystem can lean on - fetches and builds it like eacp. Either way what
+# CMake config package there, and Windows and Linux use an installed one if
+# there is one and otherwise fetch and build it like eacp. Either way what
 # comes out is the OpenAL::OpenAL target the sound code links.
 
 if(TARGET OpenAL::OpenAL)
