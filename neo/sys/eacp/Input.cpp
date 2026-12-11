@@ -32,6 +32,15 @@ arrive as callbacks and want the same treatment.
 #include <emscripten.h>
 #endif
 
+#include "Touch.h"
+
+// The touch controls' entry points are exported to the page's JavaScript on the
+// web; on iOS they are called from C++ (sys/ios/TouchOverlay.mm) and need no
+// marker.
+#ifndef EMSCRIPTEN_KEEPALIVE
+#define EMSCRIPTEN_KEEPALIVE
+#endif
+
 #include "sys/platform.h"
 #include "idlib/containers/List.h"
 #include "idlib/Heap.h"
@@ -160,7 +169,8 @@ idList<MousePoll> mousePolls;
 bool buttonStates[K_LAST_KEY] = {};
 
 // The two producers (Input.h): the view's callbacks, and GameInput - plus, on
-// the web, the page's on-screen touch controls (sys/web/touch.js), which press
+// the web and iOS, the on-screen touch controls (sys/web/touch.js,
+// sys/ios/TouchOverlay.mm), which press
 // what they press whatever the mode, because they are only shown in the mode
 // they belong to.
 enum class Feed : unsigned char
@@ -1700,14 +1710,16 @@ void Sys_SetRumble(int, int, int)
 {
 }
 
-#ifdef __EMSCRIPTEN__
+#if DHEWM3_TOUCH_CONTROLS
 /*
 ================================================================================
 
-    the page's touch controls
+    the touch controls
 
     sys/web/touch.js draws a stick, a look area and buttons over the canvas on
-    phones and tablets, and calls these. A browser on a phone has no pointer
+    phones and tablets, and calls these; on iOS sys/ios/TouchOverlay.mm is the
+    same controls as a native view over the game's, calling the same functions
+    (declared in Touch.h). A browser on a phone has no pointer
     lock and nothing for GameInput to read, and touches synthesized into mouse
     and key events would have to get past both feeds' rules - so the controls
     reach the queue directly, as a third feed with the same ownership rule:

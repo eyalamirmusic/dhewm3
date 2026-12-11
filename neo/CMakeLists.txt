@@ -855,6 +855,7 @@ set(src_sys
 	sys/eacp/Input.cpp
 	sys/eacp/ImGuiBackend.h
 	sys/eacp/ImGuiBackend.cpp
+	sys/eacp/Touch.h
 
 	# Window-system-free, and shared by both hosts: the threading is on the
 	# standard library and the CPU feature detection on the compiler's own
@@ -874,9 +875,16 @@ set(src_sys
 if(D3_IOS)
 	list(APPEND src_sys
 		sys/ios/ios_main.mm
+		sys/ios/IOSHost.h
+		sys/ios/Lifecycle.mm
+		sys/ios/TouchOverlay.mm
 		sys/posix/posix_net.cpp
 		sys/posix/posix_main.cpp
 	)
+	# The overlay and the lifecycle keep UIKit objects in globals and ivars,
+	# which wants ARC; the rest of the tree's Objective-C++ is manual.
+	set_source_files_properties(sys/ios/Lifecycle.mm sys/ios/TouchOverlay.mm
+		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 elseif(APPLE)
 	list(APPEND src_sys
 		sys/eacp/Platform.mm
@@ -1113,7 +1121,7 @@ if(CORE)
 	# the promise back rather than compile eacp's inline code under it.
 	if(NOT MSVC)
 		set(eacp_host_sources ${src_sys} ${src_renderbackend})
-		list(FILTER eacp_host_sources INCLUDE REGEX "^sys/eacp/|_Eacp\\.")
+		list(FILTER eacp_host_sources INCLUDE REGEX "^sys/eacp/|^sys/ios/|_Eacp\\.")
 		list(FILTER eacp_host_sources INCLUDE REGEX "\\.(cpp|mm)$")
 		set_property(SOURCE ${eacp_host_sources} APPEND PROPERTY COMPILE_OPTIONS -fno-finite-math-only)
 		# MakeASound's headers are eacp's too

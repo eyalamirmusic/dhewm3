@@ -2,6 +2,10 @@
 
 #include "Input.h"
 
+#ifdef D3_IOS
+#include "../ios/IOSHost.h"
+#endif
+
 #include <eacp/Core/App/AppEnvironment.h>
 #include <eacp/Graphics/Window/Window.h>
 #include <eacp/Sprites/SpriteRenderer.h>
@@ -190,10 +194,23 @@ void View::update(Threads::FrameTime)
     // player's.
     if (auto* host = getWindow())
         Input::syncModifiers(host->getModifiers());
+
+#ifdef D3_IOS
+    // The touch controls follow what the engine is showing.
+    IOS::frame();
+#endif
 }
 
 void View::render(GPU::Frame& frame)
 {
+#ifdef D3_IOS
+    // Not while the app is not active (sys/ios/Lifecycle.mm): continuous mode
+    // is off then, but a layout pass can still ask for one frame, and in the
+    // background the GPU is not ours to use.
+    if (IOS::suspended())
+        return;
+#endif
+
     // The engine's frame *is* a frame, which is why this is not in update().
     //
     // idCommonLocal::Frame ends by issuing the render commands it built, and

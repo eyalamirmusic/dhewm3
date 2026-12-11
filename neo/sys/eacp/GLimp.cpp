@@ -60,6 +60,85 @@ back in EndFrame. The window's letterbox is not theirs to move.
 static int	glimpModeWidth = 0;
 static int	glimpModeHeight = 0;
 
+#ifdef D3_IOS
+/*
+===================
+The iOS screen fit.
+
+A phone's screen is not a window the player sizes, and r_mode's list is
+desktop monitor sizes: 1920x1080 on a 19.5:9 iPhone left a bar either side. So
+on iOS the mode is not r_mode's - it is the screen's, measured every frame:
+
+  - **The size is the view's**, minus the strips the safe area keeps clear of
+    the notch or Dynamic Island when r_iosSafeArea is 1 (the default): the
+    left and right insets, as the wider of the two on both sides so the
+    picture stays centred, and the top inset. The bottom one is the home
+    indicator's, a gesture strip that is meant to be drawn under, so it is not
+    left out. 0 draws edge to edge, with the HUD's corners under the island
+    and the rounded corners.
+  - **The resolution is r_iosRenderScale pixels a point** (default 2), at most
+    the screen's own scale. 2 is native on an iPad and two thirds of it each
+    way on a 3x iPhone - 1500x804 for the 750x402 points an iPhone 18 Pro's
+    safe area leaves, 1.2 million pixels, where native would be 2.7 million.
+    Doom 3 is fill-rate bound (stencil shadow volumes, every light a pass), a
+    phone throttles under a sustained load long before a desktop does, and the
+    difference between 2x and 3x at a phone's viewing distance is hard to see
+    while the difference in frame time and heat is not. 3 is there for anyone
+    who wants it.
+
+The picture keeps its pixels' aspect, so the menus' own 4:3 handling
+(r_scaleMenusTo43) and the HUD see a wide screen exactly as on a desktop.
+===================
+*/
+static idCVar r_iosRenderScale( "r_iosRenderScale", "2", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_FLOAT,
+	"iOS: pixels rendered per point of the screen (at most the screen's own scale, 3 on most iPhones); replaces r_mode there" );
+static idCVar r_iosSafeArea( "r_iosSafeArea", "1", CVAR_RENDERER | CVAR_ARCHIVE | CVAR_BOOL,
+	"iOS: 1 keeps the picture clear of the notch or Dynamic Island, 0 draws edge to edge" );
+
+// The picture's size in points and in pixels, or false while the view has no
+// size yet.
+static bool GLimp_IOSFit( float &pointsWidth, float &pointsHeight, int &pixelsWidth, int &pixelsHeight ) {
+	eacp::GPU::GPUView *	view = R_EacpGetView();
+
+	if ( !view ) {
+		return false;
+	}
+
+	const auto	bounds = view->getLocalBounds();
+	float		insetX = 0.0f;
+	float		insetY = 0.0f;
+
+	if ( r_iosSafeArea.GetBool() ) {
+		const auto	insets = view->getSafeAreaInsets();
+		insetX = insets.left > insets.right ? insets.left : insets.right;
+		insetY = insets.top;
+	}
+
+	pointsWidth = idMath::Floor( bounds.w - 2.0f * insetX );
+	pointsHeight = idMath::Floor( bounds.h - 2.0f * insetY );
+
+	if ( pointsWidth < 1.0f || pointsHeight < 1.0f ) {
+		return false;
+	}
+
+	const float	screenScale = view->backingScale() > 0.0f ? view->backingScale() : 1.0f;
+	float		scale = r_iosRenderScale.GetFloat();
+
+	if ( scale < 0.5f ) {
+		scale = 0.5f;
+	}
+	if ( scale > screenScale ) {
+		scale = screenScale;
+	}
+
+	// Even, which the half-resolution passes divide cleanly.
+	pixelsWidth = ( (int)( pointsWidth * scale + 0.5f ) ) & ~1;
+	pixelsHeight = ( (int)( pointsHeight * scale + 0.5f ) ) & ~1;
+
+	return pixelsWidth > 0 && pixelsHeight > 0;
+}
+#endif
+
 /*
 ===================
 GLimp_WarnFullscreen
@@ -157,9 +236,23 @@ bool GLimp_Init( glimpParms_t parms ) {
 		return false;
 	}
 
+#ifdef D3_IOS
+	// The screen's size rather than r_mode's (GLimp_IOSFit). r_fullscreen has
+	// nothing to warn about: an iOS app is full screen.
+	{
+		float	pointsWidth, pointsHeight;
+		int		pixelsWidth, pixelsHeight;
+
+		if ( GLimp_IOSFit( pointsWidth, pointsHeight, pixelsWidth, pixelsHeight ) ) {
+			parms.width = pixelsWidth;
+			parms.height = pixelsHeight;
+		}
+	}
+#else
 	if ( parms.fullScreen ) {
 		GLimp_WarnFullscreen();
 	}
+#endif
 
 	glimpModeWidth = parms.width;
 	glimpModeHeight = parms.height;
@@ -231,6 +324,33 @@ void GLimp_UpdateWindowSize() {
 		return;
 	}
 
+#ifdef D3_IOS
+	// The mode follows the screen (GLimp_IOSFit): a rotation, a split view on
+	// an iPad, a changed safe area or r_iosRenderScale all move it, and moving
+	// it is what GLimp_SetScreenParms does - the next frame's render target is
+	// built at the new size. The picture fills the fitted rectangle exactly,
+	// so winWidth/winHeight are its points and the centring in contentRect()
+	// and PresentFrameTarget puts it inside the safe area.
+	if ( glimpModeWidth >= 1 && glimpModeHeight >= 1 ) {
+		float	pointsWidth, pointsHeight;
+		int		pixelsWidth, pixelsHeight;
+
+		if ( GLimp_IOSFit( pointsWidth, pointsHeight, pixelsWidth, pixelsHeight ) ) {
+			glConfig.winWidth = pointsWidth;
+			glConfig.winHeight = pointsHeight;
+
+			if ( pixelsWidth != glimpModeWidth || pixelsHeight != glimpModeHeight ) {
+				glimpModeWidth = pixelsWidth;
+				glimpModeHeight = pixelsHeight;
+				glConfig.vidWidth = glimpModeWidth;
+				glConfig.vidHeight = glimpModeHeight;
+				GLimp_ReportMode();
+			}
+			return;
+		}
+	}
+#endif
+
 	if ( glimpModeWidth < 1 || glimpModeHeight < 1 ) {
 		// Before GLimp_Init has read a mode there is no picture to fit, so the
 		// window is the picture. Reached every frame between the window opening
@@ -290,9 +410,22 @@ bool GLimp_SetScreenParms( glimpParms_t parms ) {
 		return false;
 	}
 
+#ifdef D3_IOS
+	// r_mode means nothing here; the screen decides (GLimp_IOSFit).
+	{
+		float	pointsWidth, pointsHeight;
+		int		pixelsWidth, pixelsHeight;
+
+		if ( GLimp_IOSFit( pointsWidth, pointsHeight, pixelsWidth, pixelsHeight ) ) {
+			parms.width = pixelsWidth;
+			parms.height = pixelsHeight;
+		}
+	}
+#else
 	if ( parms.fullScreen ) {
 		GLimp_WarnFullscreen();
 	}
+#endif
 
 	if ( parms.width < 1 || parms.height < 1 ) {
 		return false;

@@ -13,6 +13,10 @@ dhewm 3 on eacp - the application object Apps::run<T>() owns.
 
 #include "../../framework/Licensee.h"
 
+#ifdef D3_IOS
+#include "../ios/IOSHost.h"
+#endif
+
 #include <eacp/Graphics/Input/GameInput.h>
 #include <eacp/Graphics/Window/Window.h>
 
@@ -56,6 +60,12 @@ struct App
         { Input::setFocus(isKey); };
 
         Input::setGameInput(&gameInput);
+
+#ifdef D3_IOS
+        // The touch controls over the view, and the app's lifecycle
+        // (sys/ios/IOSHost.h).
+        IOS::attach(view);
+#endif
     }
 
     ~App() { Input::setGameInput(nullptr); }
