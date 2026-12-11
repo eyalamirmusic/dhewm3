@@ -23,14 +23,24 @@ jobs:
       cancel-in-progress: true
     env:
       EMSCRIPTEN_VERSION: 7.0.0
+      # ccache in front of em++/emcc (CMAKE_<LANG>_COMPILER_LAUNCHER below).
+      # emsdk is installed afresh every run, so the default compiler check (the
+      # compiler's mtime) would miss every time. A fixed string stands for the
+      # compiler instead: the cache key carries the Emscripten version, so a
+      # new version starts from an empty cache.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_COMPILERCHECK: string:emscripten
+      CCACHE_MAXSIZE: 500M
+      CCACHE_NOHASHDIR: "true"
 
     steps:
       - uses: actions/checkout@v6
 
-      - name: Install Ninja and Emscripten
+      - name: Install Ninja, ccache and Emscripten
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build
+          sudo apt-get install -y ninja-build ccache
           git clone --depth 1 --branch "$EMSCRIPTEN_VERSION" https://github.com/emscripten-core/emsdk.git "$HOME/emsdk"
           "$HOME/emsdk/emsdk" install "$EMSCRIPTEN_VERSION"
           "$HOME/emsdk/emsdk" activate "$EMSCRIPTEN_VERSION"
@@ -45,14 +55,31 @@ jobs:
             ~/emsdk/upstream/emscripten/cache/ports
             ~/emsdk/upstream/emscripten/cache/sysroot/lib/wasm32-emscripten/libemdawnwebgpu-*
 
+      # Saved under a new key every run and restored from the newest one, so the
+      # cache rolls forward with the code.
+      - name: Cache the compiler output (ccache)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: ccache-${{ runner.os }}-emscripten-${{ env.EMSCRIPTEN_VERSION }}-${{ github.run_id }}
+          restore-keys: |
+            ccache-${{ runner.os }}-emscripten-${{ env.EMSCRIPTEN_VERSION }}-
+          path: .ccache
+
       - name: Configure
         run: |
           cmake -G Ninja -B build -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_TOOLCHAIN_FILE="$EMSDK/upstream/emscripten/cmake/Modules/Platform/Emscripten.cmake" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DEACP_WEB_SINGLE_FILE=OFF
 
       - name: Build
-        run: cmake --build build --target dhewm3
+        run: |
+          ccache --zero-stats
+          cmake --build build --target dhewm3
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats
 
       - uses: actions/configure-pages@v6
 
