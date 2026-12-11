@@ -1571,6 +1571,12 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 	// mute sound
 	soundSystem->SetMute( true );
 
+#ifdef __EMSCRIPTEN__
+	// the page's thread is blocked from here to the end of the load, and the
+	// browser would repeat the last audio block meanwhile; fade it out instead
+	Sys_FadeOutSoundWhileBlocked();
+#endif
+
 	// clear all menu sounds
 	menuSoundWorld->ClearAllSoundEmitters();
 

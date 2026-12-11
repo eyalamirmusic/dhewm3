@@ -286,6 +286,11 @@ bool			Sys_GetPath(sysPath_t type, idStr &path);
 // The web build keeps fs_savepath in the browser's storage (sys/web/Storage.js);
 // called once a file was written or removed, so it is saved there shortly after.
 void			Sys_SaveFilesSoon( void );
+
+// Called before work that blocks the page's thread for long (a level load):
+// fades the sound out, and back in once the page's thread is free again.
+// Without it the browser repeats the last audio block for as long as it blocks.
+void			Sys_FadeOutSoundWhileBlocked( void );
 #endif
 
 // use fs_debug to verbose Sys_ListFiles

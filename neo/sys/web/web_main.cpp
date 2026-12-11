@@ -85,6 +85,80 @@ void Sys_SaveFilesSoon( void ) {
 }
 
 /*
+==================
+Sys_FadeOutSoundWhileBlocked
+
+The sound reaches the page through miniaudio's ScriptProcessorNode, whose
+callback runs on the page's own thread. While a level loads that thread is
+busy, the callback cannot run, and the browser keeps playing the node's last
+block over and over - a buzz for as long as the load takes.
+
+This puts a GainNode between the node and the speakers (once per device) and
+ramps it down. An AudioParam ramp is carried out by the browser's audio thread,
+so it runs while the page's thread is blocked. The fade back in is armed with
+a timeout, which can only fire once the page's thread is free again - after
+the load, however it ended (an error included) - and waits a little first, so
+the audio that was queued before the load and the node's stale blocks are
+played silent, not heard.
+==================
+*/
+EM_JS( void, dhewm3_fade_out_sound_while_blocked, ( int fadeOutMs, int holdMs, int fadeInMs ), {
+	const miniaudio = globalThis.miniaudio;
+
+	if ( !miniaudio || !miniaudio.devices )
+		return;
+
+	const outputs = [];
+
+	for ( const device of miniaudio.devices ) {
+		if ( !device || !device.webaudio || !device.scriptNode )
+			continue;
+
+		const context = device.webaudio;
+
+		if ( !device.dhewm3Gain ) {
+			const gain = context.createGain();
+			gain.connect( context.destination );
+			device.scriptNode.disconnect();
+			device.scriptNode.connect( gain );
+			device.dhewm3Gain = gain;
+		}
+
+		const param = device.dhewm3Gain.gain;
+		const now = context.currentTime;
+
+		if ( param.cancelAndHoldAtTime ) {
+			param.cancelAndHoldAtTime( now );
+		} else {
+			param.cancelScheduledValues( now );
+			param.setValueAtTime( param.value, now );
+		}
+		param.linearRampToValueAtTime( 0, now + fadeOutMs / 1000 );
+		outputs.push( device );
+	}
+
+	clearTimeout( globalThis.dhewm3SoundFadeIn );
+	globalThis.dhewm3SoundFadeIn = setTimeout( () => {
+		for ( const device of outputs ) {
+			const param = device.dhewm3Gain.gain;
+			const now = device.webaudio.currentTime;
+			const start = now + holdMs / 1000;
+
+			param.cancelScheduledValues( 0 );
+			param.setValueAtTime( 0, now );
+			param.setValueAtTime( 0, start );
+			param.linearRampToValueAtTime( 1, start + fadeInMs / 1000 );
+		}
+	}, 0 );
+} );
+
+void Sys_FadeOutSoundWhileBlocked( void ) {
+	// fade out, then once unblocked: silent for long enough to drain what
+	// was queued before (s_mixAhead, 120 ms on the web), then fade in
+	dhewm3_fade_out_sound_while_blocked( 100, 200, 300 );
+}
+
+/*
 ===============
 Sys_Shutdown
 ===============
