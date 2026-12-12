@@ -156,6 +156,17 @@ and runs on that from then on. Pointed at
 the retail game, as below, it downloads nothing. The web build streams the same demo
 into the page, see below.
 
+To play the full game, point dhewm3 at your own Doom 3 (1.3.1: `base/pak000.pk4` -
+`pak008.pk4`). Before downloading the demo it looks in the usual places (Steam's
+`steamapps/common/Doom 3`, `/usr/share/games/doom3`, `/Applications/Doom 3`); otherwise
+click **Choose your Doom 3 folder...** on the download screen, or use **Use my Doom 3
+files...** in the Quick Start panel (F8) or under Settings (F10) > Game Options, which
+restarts dhewm3 on it. The folder can be the Doom 3 directory, its `base`, or a Mac
+`Doom 3.app`. The choice is kept in `gamedata.txt` next to the config; a `+set fs_basepath`
+on the command line still wins. A Resurrection of Evil (`d3xp/`) beside it can be switched
+to from the same place. On Linux eacp has no folder dialog yet, so there it is
+`+set fs_basepath <your Doom 3 folder>` (or an install in one of the usual places).
+
 Useful options (pass as `-DOPTION=VALUE` to the first command):
 
 | Option | Default | Meaning |
@@ -293,6 +304,15 @@ plays the free Doom 3 demo, streamed into the page when it
 starts; the config, the savegames and the demo data are kept in the browser (IndexedDB)
 between visits. On phones and tablets the page draws on-screen touch controls.
 
+On a desktop browser it can also play the full game from your own copy: the first visit
+asks, and **Use my Doom 3 files...** takes the Doom 3 folder, or its nine
+`base/pak000.pk4` - `pak008.pk4`, picked or dropped on the page. They are checked, copied
+into the browser's private file storage (OPFS, about 1.5 GB; with no OPFS they are used
+for that visit only) and read from there on later visits. `?gameData=choose`,
+`?gameData=demo` and `?gameData=forget` show the choice again, go back to the demo and
+delete the stored files. Phones and tablets get the demo only: the full game does not fit
+in the memory their browsers allow a page.
+
 This is the build CI makes: [.github/workflows/pages.yml](.github/workflows/pages.yml)
 builds it on every push to `master` and deploys it to GitHub Pages, at
 https://eyalamirmusic.github.io/dhewm3/. With
@@ -307,7 +327,7 @@ cmake --build build --target dhewm3
 ```
 
 `build/site/` then holds exactly what a static host serves: `index.html` (from
-`neo/sys/web/`), `touch.js`, `dhewm3.js` and `dhewm3.wasm`. Serve that folder over
+`neo/sys/web/`), `touch.js`, `GameData.js`, `dhewm3.js` and `dhewm3.wasm`. Serve that folder over
 HTTP from `localhost` (any static file server will do) and open it in the browser.
 
 The demo installer's own host sends no CORS headers, so the page fetches it through a
