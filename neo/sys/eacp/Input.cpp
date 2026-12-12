@@ -2782,7 +2782,7 @@ namespace
 // after), or once the touch stick has been used.
 bool axesReported()
 {
-#ifdef __EMSCRIPTEN__
+#if DHEWM3_TOUCH_CONTROLS
     if (touchStickUsed)
         return true;
 #endif
@@ -2794,7 +2794,7 @@ bool axesReported()
 // otherwise; the rest are the pads'.
 float reportedAxis(int axis)
 {
-#ifdef __EMSCRIPTEN__
+#if DHEWM3_TOUCH_CONTROLS
     const auto touchPushed = touchStickUsed && (touchStickX != 0.0f || touchStickY != 0.0f);
 
     if (touchPushed && axis == AXIS_LEFT_X)
