@@ -739,7 +739,18 @@ std::string argumentValue(const std::vector<std::string>& arguments, const char*
 DemoData::DemoData()
     : chosenArguments(GameData::startupArguments())
 {
-    if (engineFindsGameData(argumentValue(chosenArguments, "fs_basepath")))
+#ifndef __EMSCRIPTEN__
+    // The player chose the demo: what the engine would find by itself - a
+    // retail install's registry entry or Steam's on Windows - is not wanted,
+    // or "Switch to the demo" would land right back on the full game. Only a
+    // +set fs_basepath on the command line still wins.
+    const auto demoChosen = GameData::load().kind == GameData::Choice::Kind::demo
+                            && commandLineValue("fs_basepath").empty();
+#else
+    const auto demoChosen = false;
+#endif
+
+    if (!demoChosen && engineFindsGameData(argumentValue(chosenArguments, "fs_basepath")))
     {
         // What it finds is the folder the player chose unless the command
         // line, or what is beside the app, says otherwise.
@@ -903,7 +914,16 @@ std::vector<std::string> DemoData::engineArguments() const
     if (!usingDemo)
         return chosenArguments;
 
+#ifndef __EMSCRIPTEN__
+    // The base path too, or the engine's own default (Sys_GetPath(PATH_BASE):
+    // beside the app, then the registry and Steam on Windows) would put a
+    // retail install's base/ in front of the demo. The file system skips the
+    // same directory added twice; a +set fs_basepath on the command line comes
+    // later and still wins.
+    return {"+set", "fs_basepath", directory.str(), "+set", "fs_cdpath", directory.str()};
+#else
     return {"+set", "fs_cdpath", directory.str()};
+#endif
 }
 
 void DemoData::startDownload()
