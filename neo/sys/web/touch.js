@@ -21,6 +21,7 @@
 //     run (a toggle), menu (Escape) and full screen
 //   - in a menu the gameplay controls are hidden and a finger is the mouse:
 //     the cursor goes where it lands, and it clicks
+//   - so they are while a gamepad is being used, until the next touch
 (() => {
     'use strict';
 
@@ -90,6 +91,7 @@
       #touch .full  { left: calc(var(--l) + 3vmin + var(--u) * 1.0); top: calc(var(--t) + 3vmin); }
       #touch .run   { left: calc(var(--l) + 3vmin + var(--u) * 2.0); top: calc(var(--t) + 3vmin); }
       #touch.menu-mode .game { display: none; }
+      #touch.gamepad .game { display: none; }
       #touch .stick {
         position: absolute; width: ${stickRadius * 2}px; height: ${stickRadius * 2}px;
         margin: -${stickRadius}px 0 0 -${stickRadius}px; border-radius: 50%;
@@ -268,6 +270,7 @@
     root.addEventListener('pointerdown', event => {
         event.preventDefault();
         keepFocus();
+        usePad(false);
         const target = event.target instanceof Element ? event.target.closest('button') : null;
 
         if (target && target.dataset.fullscreen) {
@@ -349,6 +352,32 @@
     root.addEventListener('contextmenu', event => event.preventDefault());
     document.addEventListener('gesturestart', event => event.preventDefault());
 
+    // ---- a gamepad --------------------------------------------------------
+    // The engine reads a pad itself (eacp polls navigator.getGamepads()), and
+    // the touch stick and the pad's left stick both move the player. But a
+    // tablet played with a pad does not want buttons over the picture: a
+    // button pressed or a stick pushed on a pad the engine takes (the
+    // "standard" layout) hides the gameplay controls, and the next touch
+    // brings them back. Holding what a finger held is let go of first.
+    let padInUse = false;
+    const usePad = inUse => {
+        if (inUse === padInUse) return;
+        padInUse = inUse;
+        if (inUse) releaseAll();
+        root.classList.toggle('gamepad', inUse);
+    };
+    const padActive = () => {
+        if (typeof navigator.getGamepads !== 'function') return false;
+        let pads;
+        try { pads = navigator.getGamepads(); } catch (e) { return false; }
+        for (const pad of pads || []) {
+            if (!pad || !pad.connected || pad.mapping !== 'standard') continue;
+            if (pad.buttons.some(button => button.pressed)) return true;
+            if (pad.axes.some(axis => Math.abs(axis) > 0.5)) return true;
+        }
+        return false;
+    };
+
     // ---- what the engine is showing ----------------------------------------
     // Polled once a frame: bits from dhewm3_touch_state - 1 takes input, 2 in
     // game, 4 a menu, 8 the console.
@@ -356,6 +385,8 @@
     let inGame = null;
     const update = () => {
         requestAnimationFrame(update);
+
+        if (!padInUse && padActive()) usePad(true);
 
         const state = engine('state') ? call('state') : 0;
         const started = overlay ? overlay.classList.contains('hidden') : true;

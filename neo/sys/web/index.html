@@ -146,6 +146,7 @@
     z-index: 20;
   }
   #toast.hidden { display: none; }
+  #toast.info { background: rgba(30, 30, 30, 0.9); border: 1px solid #444; }
   #fullscreen {
     position: fixed;
     right: 10px;
@@ -209,6 +210,8 @@
         <a id="forgetOwn" href="?gameData=forget">forget my Doom 3 files</a>).
       </span>
       Runs on WebGPU: a recent Chrome or Edge on a desktop is the safest bet.
+      A gamepad works too: the browser only shows it to the game once one of
+      its buttons is pressed, so press any button after you click to play.
       <a href="https://github.com/dhewm/dhewm3">dhewm3</a> is GPL software.
     </div>
     <div id="credits">
@@ -266,8 +269,9 @@
 
     let stopped = false;
     let toastTimer = 0;
-    const flash = (text, ms = 8000) => {
+    const flash = (text, ms = 8000, info = false) => {
         toast.textContent = text;
+        toast.classList.toggle('info', info);
         toast.classList.remove('hidden');
         clearTimeout(toastTimer);
         if (ms > 0) toastTimer = setTimeout(() => toast.classList.add('hidden'), ms);
@@ -293,6 +297,32 @@
     };
     for (const type of ['pointerdown', 'keydown', 'touchend'])
         document.addEventListener(type, resumeAudio, true);
+
+    // ---- gamepads -----------------------------------------------------------
+    // The engine reads them itself (eacp polls navigator.getGamepads() every
+    // frame). A browser lists a pad only once one of its buttons has been
+    // pressed with the page open, so that press is when this hears of it, and
+    // says so; a pad the browser cannot map to the standard layout is one the
+    // engine ignores, which is worth saying too.
+    const padName = pad => {
+        const id = String(pad.id || '')
+            .replace(/\s*\((?:STANDARD GAMEPAD\s*)?Vendor:.*\)\s*$/i, '') // Chrome
+            .replace(/^[0-9a-f]{1,4}-[0-9a-f]{1,4}-/i, '')               // Firefox
+            .trim();
+        return id || 'Gamepad';
+    };
+    window.addEventListener('gamepadconnected', event => {
+        const pad = event.gamepad;
+        if (pad.mapping === 'standard')
+            flash('Gamepad connected: ' + padName(pad), 4000, true);
+        else
+            flash(padName(pad) + ' is connected, but this browser does not know its button ' +
+                  'layout, so the game cannot use it. Another browser may.', 10000);
+    });
+    window.addEventListener('gamepaddisconnected', event => {
+        if (event.gamepad.mapping === 'standard')
+            flash('Gamepad disconnected: ' + padName(event.gamepad), 4000, true);
+    });
 
     // ---- pointer lock -------------------------------------------------------
     // The engine asks for the pointer when the player is in the world, which
