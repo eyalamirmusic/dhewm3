@@ -107,6 +107,13 @@ idCVar com_dbgServerAdr( "com_dbgServerAdr", "localhost", CVAR_SYSTEM | CVAR_ARC
 
 idCVar com_product_lang_ext( "com_product_lang_ext", "1", CVAR_INTEGER | CVAR_SYSTEM | CVAR_ARCHIVE, "Extension to use when creating language files." );
 
+#ifdef __EMSCRIPTEN__
+// Set once a phone or tablet has been put on the Low preset (InitGame), so it is
+// done once per browser: from then on the menu's choice is the player's.
+idCVar com_webMobilePresetApplied( "com_webMobilePresetApplied", "0", CVAR_BOOL | CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_NOCHEAT,
+	"web build: whether this memory-constrained device (iOS, phones, tablets) was already switched to the Low preset" );
+#endif
+
 // in the high-fps branch, the next three values will be set based on com_gameHz
 // here (in the old 60fps-only code) they're const and just to reduce difference to the other branch
 //const int    com_gameHzVal = 60;
@@ -3183,11 +3190,27 @@ void idCommonLocal::InitGame( void ) {
 	// letterbox - the textures are where the memory goes. After
 	// ClearModifiedFlags, so the next frame writes it to the config and it
 	// stays until the player picks another in the menu.
-	if ( Sys_ForceLowGraphics() ) {
-		Printf( "The GPU device was lost last time: using the Low quality preset at 1280x720\n" );
+	//
+	// A phone or tablet (iOS above all) gets the same, once: its browser kills
+	// the whole tab, with no error and no device loss to recover from, well
+	// before a desktop one runs short, and Ultra (the default, and what older
+	// configs hold) does not fit the Quick Start map there. Once only, so a
+	// player who raises it again in the menu keeps their choice.
+	const bool webMobileLow = Sys_IsMemoryConstrainedDevice() && !com_webMobilePresetApplied.GetBool();
+	const bool webForceLow = Sys_ForceLowGraphics() || webMobileLow;
+	if ( webForceLow ) {
+		if ( Sys_ForceLowGraphics() ) {
+			Printf( "The GPU device was lost last time: using the Low quality preset at 1280x720\n" );
+		} else {
+			Printf( "A phone or tablet (memory-constrained browser, was preset %d): using the Low quality preset at 1280x720\n",
+				com_machineSpec.GetInteger() );
+		}
 		com_machineSpec.SetInteger( 0 );
 		Com_ExecMachineSpec_f( args );
 		cvarSystem->SetCVarInteger( "r_mode", 9, CVAR_ARCHIVE ); // 1280x720
+	}
+	if ( Sys_IsMemoryConstrainedDevice() ) {
+		com_webMobilePresetApplied.SetBool( true );
 	}
 #endif
 
@@ -3245,7 +3268,8 @@ void idCommonLocal::InitGame( void ) {
 		Com_ExecMachineSpec_f( args );
 #ifdef __EMSCRIPTEN__
 		// the Low preset just put r_mode back to 3; keep the fallback's 1280x720
-		if ( Sys_ForceLowGraphics() ) {
+		// (Sys_GetSystemRam picks Low for both)
+		if ( webForceLow || Sys_IsMemoryConstrainedDevice() ) {
 			cvarSystem->SetCVarInteger( "r_mode", 9, CVAR_ARCHIVE );
 		}
 #endif

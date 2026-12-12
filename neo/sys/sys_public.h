@@ -296,6 +296,16 @@ void			Sys_FadeOutSoundWhileBlocked( void );
 // (sys/web/index.html): the engine then switches to the Low preset before the
 // renderer starts, and keeps it in the config like a choice made in the menu.
 bool			Sys_ForceLowGraphics( void );
+
+// True on iOS/iPadOS and other touch-first devices (sys/web/index.html), whose
+// browsers allow a page far less memory than a desktop one: the engine starts
+// them on the Low preset, once, and keeps it in the config like a menu choice.
+bool			Sys_IsMemoryConstrainedDevice( void );
+
+// Diagnostics around a level load (Session.cpp, ExecuteMapChange): logs the
+// wasm heap size and leaves a note in the page's storage while the load runs,
+// which the page reports if it died before the load finished.
+void			Sys_NoteMapLoad( const char *mapName, bool done );
 #endif
 
 // use fs_debug to verbose Sys_ListFiles

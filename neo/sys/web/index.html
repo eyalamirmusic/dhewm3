@@ -16,7 +16,9 @@
   the engine (e.g. ?arg=%2Bset&arg=com_showFPS&arg=1); clearCache=1 deletes
   the demo kept in the browser, clearCache=all the settings and savegames too
   (neo/sys/web/Storage.js); gpuFallback=1 starts with the Low graphics preset
-  (what the page reloads with when the GPU device was lost);
+  (what the page reloads with when the GPU device was lost); lowMemory=1 or 0
+  overrides the guess that this is a phone or tablet, which is put on the Low
+  preset once;
   simulateGpuLoss=<seconds> destroys the GPU device that long after it came
   up, to try that out.
 -->
@@ -381,6 +383,35 @@
         history.replaceState(history.state, '', url.href);
     }
 
+    // ---- phones and tablets: less memory -----------------------------------
+    // iOS kills a tab's whole web process once it passes a memory limit far
+    // below a desktop browser's: no device loss, no error, the page just dies
+    // and reloads (Safari: "A problem repeatedly occurred"). Ultra does not fit
+    // the Quick Start map there, so such a device starts on the Low preset, once
+    // (Module.dhewm3MemoryConstrained, read by neo/sys/web/web_main.cpp; the
+    // rest is neo/framework/Common.cpp). lowMemory=1 or 0 overrides the guess.
+    const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+                  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); // iPadOS
+    const touchFirst = matchMedia('(pointer: coarse)').matches && navigator.maxTouchPoints > 0;
+    const lowMemoryParam = params.get('lowMemory');
+    const memoryConstrained = lowMemoryParam !== null ? lowMemoryParam === '1' : (isIOS || touchFirst);
+    console.log('dhewm3: memory-constrained device: ' + memoryConstrained +
+                ' (iOS: ' + isIOS + ', touch-first: ' + touchFirst + ')');
+
+    // A level load the last visit started and never finished: the engine notes
+    // it in localStorage before the load and removes the note after
+    // (Sys_NoteMapLoad, neo/sys/web/web_main.cpp). On iOS that is the mark of
+    // the tab having been killed for memory.
+    let diedLoading = null;
+    try {
+        diedLoading = JSON.parse(localStorage.getItem('dhewm3.mapLoadInProgress') || 'null');
+        localStorage.removeItem('dhewm3.mapLoadInProgress');
+    } catch (e) {}
+    if (diedLoading)
+        console.warn('dhewm3: the last visit stopped while loading ' + diedLoading.map +
+                     ' (wasm heap ' + diedLoading.heapMB + ' MB when it began, ' +
+                     new Date(diedLoading.time).toISOString() + ')');
+
     let gpuDevice = null;
     let gpuLost = false;
     let simulatedLoss = false;
@@ -461,6 +492,7 @@
         onExit: exited,
         dhewm3PointerLockWanted: pointerLockWanted,
         dhewm3LowGraphics: lowGraphics, // read by neo/sys/web/web_main.cpp
+        dhewm3MemoryConstrained: memoryConstrained, // likewise
         onAbort: reason => {
             console.error('aborted: ' + reason);
             exited(1);
@@ -474,6 +506,10 @@
             show('Ready', lowNote + (demoStored ? 'The demo data was read from this browser\'s storage.'
                                                 : 'The demo data downloads in the background.'));
             if (lowGraphics) flash('Graphics reduced to Low after the GPU device was lost', 15000);
+            else if (diedLoading)
+                flash('The last visit stopped while loading ' + diedLoading.map + ' (wasm heap ' +
+                      diedLoading.heapMB + ' MB) - most likely out of memory. A lower ' +
+                      'graphics preset in Settings > System may help.', 20000);
             play.classList.remove('hidden');
             overlay.classList.add('clickable');
         },

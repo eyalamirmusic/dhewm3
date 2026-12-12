@@ -27,6 +27,7 @@ is kept in the browser's IndexedDB, and so is a copy of the demo pk4.
 #include <string>
 
 #include <emscripten.h>
+#include <emscripten/heap.h>
 
 #include <eacp/Core/App/Clipboard.h>
 
@@ -175,13 +176,68 @@ In megabytes. A page cannot ask, and what the engine does with the answer is
 pick com_machineSpec - so this is chosen to land on "Ultra", the default the
 desktop builds get too. Its uncompressed textures share the 4 GB wasm32 can
 address with the demo pk4 in the in-memory file system; anyone short of memory
-can still pick a lower preset in the menu.
+can still pick a lower preset in the menu. A phone or tablet gets "Low"
+(Sys_IsMemoryConstrainedDevice).
 ================
 */
 int Sys_GetSystemRam( void ) {
 	// With no config.spec yet the engine picks the preset from this, after the
-	// one Sys_ForceLowGraphics asked for, so it has to agree.
-	return Sys_ForceLowGraphics() ? 256 : 1024;
+	// one Sys_ForceLowGraphics or Sys_IsMemoryConstrainedDevice asked for, so
+	// it has to agree.
+	return ( Sys_ForceLowGraphics() || Sys_IsMemoryConstrainedDevice() ) ? 256 : 1024;
+}
+
+/*
+================
+Sys_IsMemoryConstrainedDevice
+
+Module.dhewm3MemoryConstrained, which sys/web/index.html sets on iOS/iPadOS
+and on other touch-first devices (phones, tablets). iOS kills a Safari tab's
+whole web process once it passes a memory limit far below what a desktop
+browser allows - no WebGPU "device lost", no wasm out-of-memory error, the
+page just dies and reloads. Ultra's uncompressed textures plus the heap and
+the demo pk4 in the in-memory file system get close to that limit on the
+demo's first map and over it on game/demo_mars_city2, the Quick Start map
+(58 monsters, every weapon), so such a device starts on the Low preset
+(Common.cpp, InitGame).
+================
+*/
+EM_JS( int, dhewm3_memory_constrained, ( void ), {
+	return Module['dhewm3MemoryConstrained'] ? 1 : 0;
+} );
+
+bool Sys_IsMemoryConstrainedDevice( void ) {
+	return dhewm3_memory_constrained() != 0;
+}
+
+/*
+================
+Sys_NoteMapLoad
+
+Diagnostics for a page that dies while loading a level (on iOS, most likely
+the tab's process killed for memory, which leaves no error behind): before the
+load a note with the map and the size of the wasm heap goes to localStorage,
+and once the level is in, the note is removed. sys/web/index.html reports a
+note left over from the last visit. Both ends are logged to the console too.
+================
+*/
+EM_JS( void, dhewm3_note_map_load, ( const char *map, int done, double heapBytes ), {
+	const name = UTF8ToString( map );
+	const heapMB = Math.round( heapBytes / ( 1024 * 1024 ) );
+	const key = 'dhewm3.mapLoadInProgress';
+	try {
+		if ( done ) {
+			localStorage.removeItem( key );
+		} else {
+			localStorage.setItem( key, JSON.stringify( { map: name, heapMB: heapMB, time: Date.now() } ) );
+		}
+	} catch ( e ) {
+	}
+	console.log( 'dhewm3: ' + ( done ? 'loaded ' : 'loading ' ) + name + ', wasm heap ' + heapMB + ' MB' );
+} );
+
+void Sys_NoteMapLoad( const char *mapName, bool done ) {
+	dhewm3_note_map_load( mapName, done ? 1 : 0, (double)emscripten_get_heap_size() );
 }
 
 /*

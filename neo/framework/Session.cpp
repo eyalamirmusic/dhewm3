@@ -1598,6 +1598,12 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 	// extract the map name from serverinfo
 	idStr mapString = mapSpawnData.serverInfo.GetString( "si_map" );
 
+#ifdef __EMSCRIPTEN__
+	// logs the heap and notes the load in the page's storage, so a page that
+	// dies during it (iOS kills a tab short of memory) can tell on the next visit
+	Sys_NoteMapLoad( mapString.c_str(), false );
+#endif
+
 	idStr fullMapName = "maps/";
 	fullMapName += mapString;
 	fullMapName.StripFileExtension();
@@ -1776,6 +1782,10 @@ void idSessionLocal::ExecuteMapChange( bool noFadeWipe ) {
 	// we are valid for game draws now
 	mapSpawned = true;
 	Sys_ClearEvents();
+
+#ifdef __EMSCRIPTEN__
+	Sys_NoteMapLoad( mapString.c_str(), true );
+#endif
 }
 
 /*
