@@ -67,11 +67,11 @@ Compared to the original _DOOM 3_, the changes of _dhewm 3_ worth mentioning are
 - Better support for widescreen (and arbitrary display resolutions)
 - A build system based on CMake
 
-One of upstream's features is compiled but does nothing on this fork, because it came
-with upstream's platform layer: **gamepad support** (eacp has no controller module to
-build it on). The web
-build's touch stick reuses the gamepad's left-stick keys, so `joy_deadZone` applies to
-it.
+**Gamepads** come from eacp's `GameInput` on every platform, the browser's Gamepad API
+included, and behave as upstream's did, with the stock `gamepad.cfg` bindings applied
+when nothing is bound to the pad yet and no rumble; see
+[Configuration.md](./Configuration.md#using-gamepads). The web build's touch stick
+reuses the gamepad's left stick, so `joy_deadZone` applies to it.
 
 No host has an **early console window**: upstream's Windows build had `win_syscon.cpp`,
 a window that showed the log before the renderer came up, and this fork's

@@ -48,12 +48,46 @@ most keyboard layouts. However you can disable that, so you can bind that key li
 
 ## Using Gamepads
 
-**Not available on this fork**: eacp has no controller module, so nothing reads a gamepad.
-The `joy_*` / `in_useGamepad` cvars and the `JOY_*` binding names still exist and archive,
-so a config written on upstream dhewm3 carries over intact, but no gamepad sets those
-inputs. The one exception is the web build's on-screen touch stick, which sends the
-left-stick keys (`JOY_STICK1_UP`, `JOY_STICK1_DOWN`, `JOY_STICK1_LEFT`, `JOY_STICK1_RIGHT`),
-so `joy_deadZone` (default `0.25`) applies to it.
+On this fork gamepads come from eacp's `GameInput`: GameController on macOS, XInput on
+Windows, evdev on Linux and the browser's Gamepad API in the web build. What the game does
+with them is upstream's (below), with these differences:
+
+* **Default bindings**: when a gamepad connects and nothing at all is bound to it, it gets
+  the bindings of `base/gamepad.cfg` (`gamepad-d3xp.cfg` with `fs_game` `d3xp` or `d3le`),
+  so it works without a config to `exec` (a browser has no `base/` folder to put one in).
+  A single gamepad binding of your own and nothing is changed; the console says when it
+  happens. Change them in Settings -> Controls.
+* The pad's buttons are named by position, so the layout (`joy_gamepadLayout -1`) comes from
+  the controller family eacp detects for the pad that connected last: Xbox (and unknown
+  pads), PlayStation or Nintendo. PS2/3 controllers are not told apart from PS4/5 ones.
+* No rumble, and no paddles or extra buttons (`JOY_BTN_MISC1`, `JOY_BTN_*PADDLE*`): eacp
+  reports the fifteen standard buttons and six axes.
+* **In the browser**: only pads the browser maps to the W3C "standard" layout are used
+  (nearly every Xbox, PlayStation and Switch Pro controller in Chrome, Edge and Firefox).
+  A browser shows a pad to the page only after one of its buttons was pressed while the
+  page was open, so press any button once the game runs; that first press only wakes
+  the pad up and does nothing in the game. The page says when a pad connects.
+  The web build's on-screen touch stick sends the same left-stick axes and keys
+  (`JOY_STICK1_UP`, `JOY_STICK1_DOWN`, `JOY_STICK1_LEFT`, `JOY_STICK1_RIGHT`), so
+  `joy_deadZone` (default `0.25`) applies to it too, and either moves the player.
+
+The rest is as upstream:
+
+* The `Start` button (`+` on Nintendo gamepads, `Options` on PlayStation 4/5 controllers) acts
+  like the Escape key, so it **opens/closes the menu** and can not be bound. The Home button
+  is not used at all.
+* In **menus**, either stick moves the cursor, and the button bound to *attack* acts like the
+  left mouse button, as do the lower and upper face buttons (`A` and `Y` on Xbox controllers).
+  The DPad is the arrow keys and the left trigger is Enter. In the PDA and the GUIs in the
+  world, the lower and upper face buttons click.
+* The Settings menu (F10, or *dhewm3 Settings* in the main menu) can be navigated with the
+  pad, and its Controls tab binds pad buttons, sticks and triggers like keys.
+* Several gamepads act as one.
+* `in_useGamepad 0` turns gamepads off. `joy_deadZone`, `joy_triggerThreshold`,
+  `joy_pitchSpeed`, `joy_yawSpeed`, `joy_invertLook`, `joy_gammaLook`, `joy_powerScale`,
+  `joy_dampenLook` and `joy_gamepadLayout` tune them, as on upstream dhewm3: see
+  [its Configuration.md](https://github.com/dhewm/dhewm3/blob/master/Configuration.md#using-gamepads),
+  which also lists what `gamepad.cfg` binds and the `JOY_*` names to use with `bind`.
 
 ## Screenshot configuration
 
