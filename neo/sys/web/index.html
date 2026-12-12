@@ -11,7 +11,17 @@
   a click-to-play overlay in front of it: the click is the user gesture the
   browser wants before it lets the page play audio or lock the pointer.
 
-  Query parameters: demoUrl=<url> overrides where the Doom 3 demo is fetched
+  Before the engine runs, the page decides what it plays (neo/sys/web/GameData.js):
+  the free demo, or the player's own Doom 3 - its base/pak000.pk4 - pak008.pk4,
+  picked as a folder, as files or by drag and drop, checked, copied into the
+  browser's private file storage (OPFS, about 1.5 GB) and read from there on
+  later visits. A first visit is asked; after that the last choice holds. Not
+  offered on phones and tablets, which do not have the memory for it.
+
+  Query parameters: gameData=choose shows that choice again, gameData=demo
+  switches to the demo, gameData=forget deletes the stored Doom 3 files (the
+  links under the panel; the game's own "Use my Doom 3 files..." reloads with
+  gameData=choose); demoUrl=<url> overrides where the Doom 3 demo is fetched
   from (see neo/sys/web/DemoFetch.js); arg=<argument>, repeated, is passed to
   the engine (e.g. ?arg=%2Bset&arg=com_showFPS&arg=1); clearCache=1 deletes
   the demo kept in the browser, clearCache=all the settings and savegames too
@@ -80,6 +90,35 @@
     cursor: pointer;
   }
   #play.hidden { display: none; }
+  #choose { margin-top: 22px; cursor: default; }
+  #choose.hidden, #choose .hidden { display: none; }
+  #choose .lead { margin-bottom: 12px; font-size: 18px; color: #fff; }
+  #choose button {
+    margin: 4px 6px;
+    padding: 10px 22px;
+    font: inherit;
+    font-size: 16px;
+    color: #fff;
+    background: #a52416;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  #choose button.secondary { background: #333; border: 1px solid #555; }
+  #choose button:disabled { background: #333; color: #777; cursor: not-allowed; }
+  #choose .why { margin-top: 6px; font-size: 13px; color: #aaa; }
+  #ownPanel {
+    margin-top: 14px;
+    padding: 14px;
+    border: 1px dashed #555;
+    border-radius: 4px;
+    font-size: 13.5px;
+    color: #bbb;
+  }
+  #ownPanel.dropping { border-color: #c22a1a; background: rgba(194, 42, 26, 0.1); }
+  #ownPanel p { margin: 0 0 10px; }
+  #ownStatus { min-height: 1.5em; margin-top: 10px; color: #ddd; }
+  #ownStatus.bad { color: #ff7a6a; }
   #note { margin-top: 26px; font-size: 12.5px; color: #888; }
   #note a { color: #aaa; }
   #credits {
@@ -130,16 +169,46 @@
   <div id="panel">
     <h1>DHEWM<span>3</span></h1>
     <div>Doom 3, in your browser</div>
+    <!-- What to play: neo/sys/web/GameData.js shows this on a first visit and for ?gameData=choose. -->
+    <div id="choose" class="hidden">
+      <div class="lead">What would you like to play?</div>
+      <button id="chooseDemo" type="button">Play the free demo</button>
+      <button id="chooseOwn" class="secondary" type="button">Use my Doom 3 files...</button>
+      <div id="chooseOwnWhy" class="why hidden">
+        The full game needs about 1.5 GB, more than a phone or tablet browser allows: only the demo here.
+      </div>
+      <div id="ownPanel" class="hidden">
+        <p>
+          Choose your Doom 3 folder (the one with <b>base</b> in it), or the nine files
+          base/pak000.pk4 - pak008.pk4 (Doom 3 1.3.1), or drop them on this page. They are
+          copied into this browser - about 1.5 GB - and never leave your computer.
+        </p>
+        <button id="pickFolder" type="button">Choose folder...</button>
+        <button id="pickFiles" class="secondary" type="button">Choose pk4 files...</button>
+        <input id="folderInput" type="file" webkitdirectory hidden>
+        <input id="filesInput" type="file" multiple accept=".pk4" hidden>
+        <div id="ownStatus"></div>
+      </div>
+    </div>
     <div id="message">Loading</div>
     <div id="detail"></div>
     <div id="bar"><div id="fill"></div></div>
     <button id="play" class="hidden" type="button">Click to play</button>
     <div id="note">
-      The game data is the free Doom 3 demo (id Software), downloaded from its
-      original host the first time the game starts - about 485 MB - and then
-      kept in this browser, with your settings and savegames, for the next visit
-      (<a id="clear" href="?clearCache=1">delete the stored demo</a>). Runs on
-      WebGPU: a recent Chrome or Edge on a desktop is the safest bet.
+      <span id="noteDemo">
+        The game data is the free Doom 3 demo (id Software), downloaded from its
+        original host the first time the game starts - about 485 MB - and then
+        kept in this browser, with your settings and savegames, for the next visit
+        (<a id="clear" href="?clearCache=1">delete the stored demo</a><span id="ownLinkWrap"> -
+        <a id="useOwn" href="?gameData=choose">use my Doom 3 files</a></span>).
+      </span>
+      <span id="noteFull" hidden>
+        The game data is your own Doom 3, kept in this browser's storage with your
+        settings and savegames
+        (<a id="switchDemo" href="?gameData=demo">switch to the demo</a> -
+        <a id="forgetOwn" href="?gameData=forget">forget my Doom 3 files</a>).
+      </span>
+      Runs on WebGPU: a recent Chrome or Edge on a desktop is the safest bet.
       <a href="https://github.com/dhewm/dhewm3">dhewm3</a> is GPL software.
     </div>
     <div id="credits">
@@ -161,6 +230,8 @@
 </div>
 <div id="toast" class="hidden"></div>
 <button id="fullscreen" class="hidden" type="button">Full screen</button>
+<!-- The choice between the demo and the player's own Doom 3, made before the engine runs. -->
+<script src="GameData.js"></script>
 <script>
 (() => {
     'use strict';
@@ -326,13 +397,20 @@
         link.addEventListener('click', event => event.stopPropagation());
 
     // Keeps the page's other parameters (demoUrl, arg) on the way.
-    $('clear').addEventListener('click', event => {
+    const goWith = (id, name, value) => $(id).addEventListener('click', event => {
         event.preventDefault();
         event.stopPropagation();
         const url = new URL(location.href);
-        url.searchParams.set('clearCache', '1');
+        url.searchParams.set(name, value);
         location.href = url.href;
     });
+    goWith('clear', 'clearCache', '1');
+    goWith('useOwn', 'gameData', 'choose');
+    goWith('switchDemo', 'gameData', 'demo');
+    goWith('forgetOwn', 'gameData', 'forget');
+
+    // The chooser's buttons are not the click to play.
+    $('choose').addEventListener('click', event => event.stopPropagation());
 
     fullscreen.addEventListener('click', () => {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -411,6 +489,28 @@
         console.warn('dhewm3: the last visit stopped while loading ' + diedLoading.map +
                      ' (wasm heap ' + diedLoading.heapMB + ' MB when it began, ' +
                      new Date(diedLoading.time).toISOString() + ')');
+
+    // ---- what to play: the demo or the player's own Doom 3 ------------------
+    // Decided while the engine downloads (neo/sys/web/GameData.js), and waited
+    // for before it runs: Module.dhewm3GameData, read by neo/sys/web/Storage.js.
+    if (memoryConstrained) $('ownLinkWrap').hidden = true;
+    let gameData = null;
+    const gameDataChoice = (window.Dhewm3GameData
+        ? Dhewm3GameData.decide({ui: {flash}, memoryConstrained})
+        : Promise.resolve({kind: 'demo'})
+    ).catch(error => {
+        console.warn('dhewm3: choosing the game data failed (' + (error && error.message || error) +
+                     '); playing the demo');
+        return {kind: 'demo'};
+    }).then(choice => {
+        gameData = choice;
+        const full = choice.kind === 'full';
+        $('noteDemo').hidden = full;
+        $('noteFull').hidden = !full;
+        console.log('dhewm3: game data: ' + (full ? 'your Doom 3 (' + (choice.stored ? 'stored' : 'this visit only') + ')'
+                                                  : 'the demo'));
+        return choice;
+    });
 
     let gpuDevice = null;
     let gpuLost = false;
@@ -493,6 +593,7 @@
         dhewm3PointerLockWanted: pointerLockWanted,
         dhewm3LowGraphics: lowGraphics, // read by neo/sys/web/web_main.cpp
         dhewm3MemoryConstrained: memoryConstrained, // likewise
+        dhewm3GameData: gameDataChoice, // waited for by neo/sys/web/Storage.js
         onAbort: reason => {
             console.error('aborted: ' + reason);
             exited(1);
@@ -503,8 +604,12 @@
                 ? 'The GPU device was lost, so dhewm3 restarted with the Low graphics settings ' +
                   'at 1280x720; they can be raised again in Settings > System. '
                 : '';
-            show('Ready', lowNote + (demoStored ? 'The demo data was read from this browser\'s storage.'
-                                                : 'The demo data downloads in the background.'));
+            const dataNote = gameData && gameData.kind === 'full'
+                ? (gameData.stored ? 'Your Doom 3 files were read from this browser\'s storage.'
+                                   : 'Your Doom 3 files are used for this visit only.')
+                : demoStored ? 'The demo data was read from this browser\'s storage.'
+                             : 'The demo data downloads in the background.';
+            show('Ready', lowNote + dataNote);
             if (lowGraphics) flash('Graphics reduced to Low after the GPU device was lost', 15000);
             else if (diedLoading)
                 flash('The last visit stopped while loading ' + diedLoading.map + ' (wasm heap ' +
@@ -518,6 +623,9 @@
         dhewm3DemoStatus: (kind, info) => {
             if (kind === 'cache-load')
                 show('Reading the demo from this browser\'s storage', '', info);
+            else if (kind === 'gamedata-load')
+                show('Reading your Doom 3 files', gameData && gameData.stored
+                         ? 'From this browser\'s storage' : 'From the files you picked', info);
             else if (kind === 'cache-hit')
                 demoStored = true;
             else if (kind === 'cache-error')
@@ -562,7 +670,8 @@
         }
         Module.wasmBinary = binary.buffer;
 
-        show('Starting the engine', 'Compiling and asking the browser for a WebGPU device');
+        show('Starting the engine', gameData ? 'Compiling and asking the browser for a WebGPU device'
+                                             : 'It starts once you have chosen what to play, above.');
         const script = document.createElement('script');
         script.src = 'dhewm3.js';
         script.onerror = () => stop('Could not load dhewm3.js', 'Reload the page to try again.');

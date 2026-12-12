@@ -25,8 +25,14 @@
 // ?clearCache=all the settings and savegames too; the parameter is then taken
 // out of the address, so a reload does not do it again.
 //
+// The player's own Doom 3, when the page chose it (sys/web/GameData.js, which
+// keeps it in the Origin Private File System): the same preRun waits for that
+// choice (Module.dhewm3GameData, a promise) and then writes its paks to
+// /dhewm3/base/ instead of reading the demo back.
+//
 // The page can follow along through Module.dhewm3DemoStatus(kind, detail):
-// 'cache-load' (fraction), 'cache-hit', 'cache-saved', 'cache-error' (message).
+// 'cache-load' (fraction), 'cache-hit', 'cache-saved', 'cache-error' (message),
+// 'gamedata-load' (fraction).
 
 addToLibrary({
   $Dhewm3Storage__deps: ['$FS', '$IDBFS', '$addOnPreRun', '$addRunDependency', '$removeRunDependency'],
@@ -170,6 +176,27 @@ addToLibrary({
       }
     },
 
+    // The player's own Doom 3 (sys/web/GameData.js): each pak read whole -
+    // from the browser's private file storage, or from the files picked this
+    // visit - and written to /dhewm3/base/, the engine's fs_basepath, which
+    // keeps the buffer rather than copying it. sys/eacp/DemoData.cpp finds
+    // base/*.pk4 there and downloads no demo.
+    fullGamePath: '/dhewm3/base',
+
+    async loadFullGame(files) {
+      FS.mkdirTree(Dhewm3Storage.fullGamePath);
+      const total = files.reduce((sum, f) => sum + f.size, 0);
+      let done = 0;
+      Dhewm3Storage.notify('gamedata-load', 0);
+      for (const {name, file} of files) {
+        const buffer = await file.arrayBuffer();
+        FS.writeFile(Dhewm3Storage.fullGamePath + '/' + name, new Uint8Array(buffer), {canOwn: true});
+        done += buffer.byteLength;
+        Dhewm3Storage.notify('gamedata-load', total ? done / total : 1);
+      }
+      console.log(`dhewm3: your Doom 3 files are in ${Dhewm3Storage.fullGamePath} (${files.length} paks, ${total} bytes)`);
+    },
+
     preRun() {
       addRunDependency('dhewm3-storage');
 
@@ -183,14 +210,35 @@ addToLibrary({
         }
       } catch (e) {}
 
+      // What to play: the page decides (sys/web/GameData.js, maybe asking the
+      // player first) and hands over the answer as a promise. The engine does
+      // not start before it is in.
+      addRunDependency('dhewm3-gamedata');
+      const choice = Promise.resolve(Module['dhewm3GameData'] || {kind: 'demo'})
+        .catch(() => ({kind: 'demo'}));
+
       const run = async () => {
+        const gameData = await choice;
+        if (clear !== null && typeof indexedDB !== 'undefined') {
+          await Dhewm3Storage.clear(clear);
+          clear = null;
+        }
+        if (gameData.kind === 'full') {
+          // The demo is not read back when the player's own Doom 3 is played:
+          // half a gigabyte of memory for nothing.
+          const settings = typeof indexedDB !== 'undefined' ? Dhewm3Storage.loadSettings() : Promise.resolve();
+          await Promise.all([settings, Dhewm3Storage.loadFullGame(gameData.files)]);
+          return;
+        }
         if (typeof indexedDB === 'undefined') return;
-        if (clear !== null) await Dhewm3Storage.clear(clear);
         await Promise.all([Dhewm3Storage.loadSettings(), Dhewm3Storage.loadDemo()]);
       };
 
       run().catch(e => console.warn('dhewm3: browser storage: ' + Dhewm3Storage.describe(e)))
-           .finally(() => removeRunDependency('dhewm3-storage'));
+           .finally(() => {
+             removeRunDependency('dhewm3-gamedata');
+             removeRunDependency('dhewm3-storage');
+           });
 
       // The last chance to save, though one the browser may not wait for:
       // the saves after each write are what is counted on.
