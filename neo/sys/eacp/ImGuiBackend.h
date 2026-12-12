@@ -20,6 +20,7 @@ are transcribed from the SDL host step 5 deleted rather than invented.
 #pragma once
 
 #include <eacp/Graphics/Graphics/Keyboard.h>
+#include <eacp/Graphics/Input/GameInputQueue.h>
 #include <eacp/Graphics/View/View.h>
 
 namespace dhewm3
@@ -75,6 +76,25 @@ bool capturesKeyboard();
 // the engine side does it: macOS delivers key-up to the key window alone.
 void setFocus(bool hasFocus);
 
+/*
+    The gamepads, merged into one as Input.cpp hears them, for the menu's
+    gamepad navigation (ImGuiConfigFlags_NavEnableGamepad, which sys_imgui.cpp
+    sets). eacp names the buttons by position, which is what ImGui's
+    ImGuiKey_Gamepad* names mean too.
+
+    The rule sys_imgui.cpp's ProcessEvent had for SDL's controller events:
+    while one of the menu's windows has focus it uses a press and the sticks,
+    so that they neither click nor move anything behind it - except in keybind
+    mode, where the Bindings tab is waiting for the engine to see a button.
+    A release is never consumed, like a key's.
+*/
+bool gamepadButton(Graphics::GamepadButton button, bool down);
+
+// Once a frame: each GamepadAxis, sticks -1..1 with y up and triggers 0..1,
+// and whether any pad is connected (ImGuiBackendFlags_HasGamepad). Answers
+// whether the menu is using the sticks, and so whether the engine must not.
+bool gamepadAxes(const float* axes, bool connected);
+
 #else // IMGUI_DISABLE - there is no menu, so nothing is ever consumed
 
 inline bool keyEvent(const Graphics::KeyEvent&, bool) { return false; }
@@ -85,6 +105,8 @@ inline void mouseExited() {}
 inline void syncModifiers(const Graphics::ModifierKeys&) {}
 inline bool capturesKeyboard() { return false; }
 inline void setFocus(bool) {}
+inline bool gamepadButton(Graphics::GamepadButton, bool) { return false; }
+inline bool gamepadAxes(const float*, bool) { return false; }
 
 #endif
 } // namespace ImGuiBackend

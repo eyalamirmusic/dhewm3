@@ -23,6 +23,7 @@ See ImGuiBackend.h for what this is and what it is not.
   #include <imgui-eacp/ImGuiEacp.h>
 #endif
 
+#include <bitset>
 #include <chrono>
 
 #include "sys/platform.h"
@@ -251,6 +252,139 @@ void setFocus(bool hasFocus)
     // alone, so without it a Cmd-Tab with a modifier down would leave every
     // click afterwards looking like a Cmd-click.
     ImGui::GetIO().AddFocusEvent(hasFocus);
+}
+
+namespace
+{
+using Graphics::GamepadAxis;
+using Graphics::GamepadButton;
+
+constexpr auto numGamepadButtons = (int) GamepadButton::Count;
+
+// The pad's buttons ImGui has been told are down. The menu is fed only while
+// it is on screen - ImGui's input queue is drained by NewFrame, which does not
+// run while every window is closed - so a button it saw go down while it was
+// open is released here once it is not, or the next time the menu opened it
+// would still be held and its first press would not count.
+std::bitset<numGamepadButtons> gamepadHeld;
+
+// Whether ImGui's sticks and triggers were last left away from zero.
+bool gamepadAnalogSent = false;
+
+ImGuiKey toImGuiKey(GamepadButton button)
+{
+    switch (button)
+    {
+        case GamepadButton::South: return ImGuiKey_GamepadFaceDown;
+        case GamepadButton::East: return ImGuiKey_GamepadFaceRight;
+        case GamepadButton::West: return ImGuiKey_GamepadFaceLeft;
+        case GamepadButton::North: return ImGuiKey_GamepadFaceUp;
+        case GamepadButton::LeftShoulder: return ImGuiKey_GamepadL1;
+        case GamepadButton::RightShoulder: return ImGuiKey_GamepadR1;
+        case GamepadButton::LeftStick: return ImGuiKey_GamepadL3;
+        case GamepadButton::RightStick: return ImGuiKey_GamepadR3;
+        case GamepadButton::Start: return ImGuiKey_GamepadStart;
+        case GamepadButton::Back: return ImGuiKey_GamepadBack;
+        case GamepadButton::DpadUp: return ImGuiKey_GamepadDpadUp;
+        case GamepadButton::DpadDown: return ImGuiKey_GamepadDpadDown;
+        case GamepadButton::DpadLeft: return ImGuiKey_GamepadDpadLeft;
+        case GamepadButton::DpadRight: return ImGuiKey_GamepadDpadRight;
+        case GamepadButton::Home:
+        case GamepadButton::Count: break;
+    }
+
+    return ImGuiKey_None;
+}
+
+// One analog half, as imgui_impl_sdl2 maps it: 0 below `from`, 1 at the end
+// of the travel, and down past a tenth of the way.
+void sendAnalog(ImGuiIO& io, ImGuiKey key, float value, float from)
+{
+    const auto scaled = std::clamp((value - from) / (1.0f - from), 0.0f, 1.0f);
+
+    io.AddKeyAnalogEvent(key, scaled > 0.1f, scaled);
+}
+
+// The sticks' dead zone for the menu: imgui_impl_sdl2's 8000 of 32767.
+constexpr auto stickDeadZone = 8000.0f / 32767.0f;
+} // namespace
+
+bool gamepadButton(GamepadButton button, bool down)
+{
+    if (!D3::ImGuiHooks::IsImguiEnabled())
+        return false;
+
+    const auto key = toImGuiKey(button);
+
+    if (key == ImGuiKey_None)
+        return false;
+
+    auto& io = ImGui::GetIO();
+    const auto bit = (size_t) button;
+
+    if (!menuIsOpen())
+    {
+        if (!down && gamepadHeld[bit])
+        {
+            gamepadHeld.reset(bit);
+            io.AddKeyEvent(key, false);
+        }
+
+        return false;
+    }
+
+    gamepadHeld.set(bit, down);
+    io.AddKeyEvent(key, down);
+
+    if (D3::ImGuiHooks::IsKeyBindMode() || !down)
+        return false;
+
+    D3::ImGuiHooks::NotifyKeyDownEvent();
+
+    return ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow);
+}
+
+bool gamepadAxes(const float* axes, bool connected)
+{
+    if (!D3::ImGuiHooks::IsImguiEnabled())
+        return false;
+
+    auto& io = ImGui::GetIO();
+
+    // Gamepad navigation is off without it, whatever ConfigFlags say.
+    if (connected)
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    else
+        io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad;
+
+    const auto open = menuIsOpen();
+
+    if (!open && !gamepadAnalogSent)
+        return false;
+
+    // Closed: back to zero once, for the reason gamepadHeld is let go of.
+    float zeros[(int) GamepadAxis::Count] = {};
+    const auto* values = open ? axes : zeros;
+
+    const auto value = [&](GamepadAxis axis) { return values[(int) axis]; };
+
+    sendAnalog(io, ImGuiKey_GamepadLStickLeft, -value(GamepadAxis::LeftX), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadLStickRight, value(GamepadAxis::LeftX), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadLStickUp, value(GamepadAxis::LeftY), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadLStickDown, -value(GamepadAxis::LeftY), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadRStickLeft, -value(GamepadAxis::RightX), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadRStickRight, value(GamepadAxis::RightX), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadRStickUp, value(GamepadAxis::RightY), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadRStickDown, -value(GamepadAxis::RightY), stickDeadZone);
+    sendAnalog(io, ImGuiKey_GamepadL2, value(GamepadAxis::LeftTrigger), 0.0f);
+    sendAnalog(io, ImGuiKey_GamepadR2, value(GamepadAxis::RightTrigger), 0.0f);
+
+    gamepadAnalogSent = open;
+
+    if (!open || D3::ImGuiHooks::IsKeyBindMode())
+        return false;
+
+    return ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow);
 }
 } // namespace ImGuiBackend
 } // namespace dhewm3

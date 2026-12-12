@@ -26,7 +26,10 @@ arrive as callbacks and want the same treatment.
 #include <eacp/Graphics/Input/GameInput.h>
 #include <eacp/Graphics/Window/Window.h>
 
+#include <bitset>
+#include <cmath>
 #include <string>
+#include <vector>
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -114,9 +117,9 @@ static idCVar in_debugInput("in_debugInput",
                             CVAR_SYSTEM | CVAR_BOOL | CVAR_NOCHEAT,
                             "print each key and mouse button event and the feed it came from");
 
-// The settings menu's, not the input layer's: the menu names the pad's start
-// button and offers the layout as an option. It stays here because this is
-// where the pad will be if it is ever built (plan.md §5, gap 10).
+// Which names the pad's buttons are given (Sys_GetLocalizedJoyKeyName), and so
+// what the settings menu and the bindings show. -1 follows the controller
+// family eacp reports for the pad that connected last.
 idCVar joy_gamepadLayout(
     "joy_gamepadLayout",
     "-1",
@@ -124,6 +127,9 @@ idCVar joy_gamepadLayout(
     "Button layout of gamepad. -1: auto, 0: XBox-style, 1: Nintendo-style, "
     "2: PS4/5-style, 3: PS2/3-style",
     idCmdSystem::ArgCompletion_Integer<-1, 3>);
+
+extern idCVar in_useGamepad; // framework/UsercmdGen.cpp
+extern idCVar joy_deadZone;  // ditto
 
 /*
 ================================================================================
@@ -172,12 +178,15 @@ bool buttonStates[K_LAST_KEY] = {};
 // the web and iOS, the on-screen touch controls (sys/web/touch.js,
 // sys/ios/TouchOverlay.mm), which press
 // what they press whatever the mode, because they are only shown in the mode
-// they belong to.
+// they belong to. GameInput's gamepads are a feed of their own for the same
+// reason: a pad is the same pad in a menu and in game, and nothing else
+// reports its buttons, so there is no second feed to keep it from doubling.
 enum class Feed : unsigned char
 {
     view,
     gameInput,
-    touch
+    touch,
+    gamepad
 };
 
 // Which feed delivered the press of each held key, and so the only feed whose
@@ -219,7 +228,15 @@ void pushKeyEvent(int key, bool down)
 
 const char* feedName(Feed feed)
 {
-    return feed == Feed::gameInput ? "GameInput" : feed == Feed::touch ? "touch" : "view";
+    switch (feed)
+    {
+        case Feed::gameInput: return "GameInput";
+        case Feed::touch: return "touch";
+        case Feed::gamepad: return "gamepad";
+        case Feed::view: break;
+    }
+
+    return "view";
 }
 
 void debugKey(int key, bool down, Feed feed, const char* note)
@@ -1345,6 +1362,630 @@ void Sys_GrabMouseCursor(bool grabIt)
 /*
 ================================================================================
 
+    gamepads
+
+    eacp's GameInput lists every connected controller - GameController's
+    extended gamepads on Apple, XInput on Windows, evdev on Linux, the
+    browser's Gamepad API on the web - with fifteen buttons named by position
+    (South is A on an Xbox pad, B on a Nintendo one, cross on a PlayStation
+    one) and six axes. What is done with them is sys/events.cpp's, transcribed:
+
+      - a button is an SE_KEY of its K_JOY_* key and a J_BTN_* joystick poll,
+        except Start, which is Escape (it opens and closes the menu and cannot
+        be bound), and Home, which is never used (it opens Steam, or the
+        system's own overlay, on some systems);
+      - while a cursor GUI in the world is up (the PDA, a door panel) and no
+        menu is, South and North are the left mouse button instead, so the pad
+        can click (Sys_SetInteractiveIngameGuiActive, below);
+      - the axes are J_AXIS_* joystick polls, which idUsercmdGen moves and
+        looks with past joy_deadZone, and their directions are the
+        K_JOY_STICK* and K_JOY_TRIGGER* keys once pushed past half way, which
+        is what the menus and the bindings see;
+      - and every 16 ms the sticks are SE_JOYSTICK events, past the dead zone,
+        which move Doom 3's menu cursor.
+
+    Several pads act as one, as they did there: a button is down while any pad
+    holds it, and each axis is whichever pad pushes it furthest.
+
+    The settings menu (ImGui) is told about the buttons and the axes too, and
+    gets first refusal while one of its windows has focus - ImGuiBackend's
+    gamepadButton and gamepadAxes, the rule sys_imgui.cpp's ProcessEvent had.
+
+================================================================================
+*/
+
+bool D3_IN_interactiveIngameGuiActive = false;
+
+namespace
+{
+using eacp::Graphics::GameInputFrame;
+using eacp::Graphics::GamepadAxis;
+using eacp::Graphics::GamepadButton;
+using eacp::Graphics::GamepadFamily;
+using eacp::Graphics::InputEvent;
+using eacp::Graphics::InputEventType;
+
+constexpr auto numPadButtons = (int) GamepadButton::Count;
+constexpr auto numPadAxes = (int) GamepadAxis::Count;
+
+// The layouts joy_gamepadLayout names, in its order.
+enum D3GamepadType
+{
+    D3_GAMEPAD_XINPUT,         // XBox/XInput standard, the default
+    D3_GAMEPAD_NINTENDO,       // Nintendo-like (A/B and X/Y are switched)
+    D3_GAMEPAD_PLAYSTATION,    // PS-like (geometric symbols instead of A/B/X/Y)
+    D3_GAMEPAD_PLAYSTATION_OLD // PS2/PS3-like: the back button is "select"
+};
+
+// The layout of the pad that connected last, which is what joy_gamepadLayout
+// -1 means.
+D3GamepadType gamepadType = D3_GAMEPAD_XINPUT;
+
+// A connected pad, by GameInput's id, and which of its buttons the engine has
+// been told it holds.
+struct Pad
+{
+    int id = -1;
+    std::bitset<numPadButtons> held;
+
+    // Pressed in the frame the pad connected, and so not passed on. On the web
+    // that press is what made the browser list the pad at all - the player
+    // waking it up, not asking to jump or to click whatever the menu cursor is
+    // over - and a pad plugged in with a button down is no different. The
+    // release goes with it.
+    std::bitset<numPadButtons> ignored;
+    bool isNew = false;
+};
+
+std::vector<Pad> pads;
+
+// What idUsercmdGen reads for the pad (Sys_PollJoystickInputEvents): the
+// button edges in order, as J_BTN_* polls, and then the six axes.
+struct JoystickPoll
+{
+    int action = 0;
+    int value = 0;
+};
+
+idList<JoystickPoll> joystickPolls;
+
+// The axes as the engine wants them: -1..1 with y down (SDL's convention,
+// which idUsercmdGen and the GUIs were written against) and the triggers
+// 0..1, the pads merged.
+float padAxes[MAX_JOYSTICK_AXIS] = {};
+
+// Whether the axes are reported: while a pad is connected, and until the
+// zeros it left behind have been read once - idUsercmdGen keeps the last
+// value it was told.
+bool reportPadAxes = false;
+
+// Which key each button pressed - its K_JOY_* key, Escape for Start, MOUSE1 in
+// a cursor GUI - so the release lets go of that key whatever changed between.
+int padHeldKeys[numPadButtons] = {};
+
+// The first pad to connect gets the stock bindings if nothing is bound to the
+// pad yet; set on a connect, done once the engine is up to take bindings.
+bool padBindingsPending = false;
+
+int joyEventFor(GamepadButton button)
+{
+    switch (button)
+    {
+        case GamepadButton::South: return J_BTN_SOUTH;
+        case GamepadButton::East: return J_BTN_EAST;
+        case GamepadButton::West: return J_BTN_WEST;
+        case GamepadButton::North: return J_BTN_NORTH;
+        case GamepadButton::LeftShoulder: return J_BTN_LSHOULDER;
+        case GamepadButton::RightShoulder: return J_BTN_RSHOULDER;
+        case GamepadButton::LeftStick: return J_BTN_LSTICK;
+        case GamepadButton::RightStick: return J_BTN_RSTICK;
+        case GamepadButton::Start: return J_BTN_START;
+        case GamepadButton::Back: return J_BTN_BACK;
+        case GamepadButton::DpadUp: return J_DPAD_UP;
+        case GamepadButton::DpadDown: return J_DPAD_DOWN;
+        case GamepadButton::DpadLeft: return J_DPAD_LEFT;
+        case GamepadButton::DpadRight: return J_DPAD_RIGHT;
+        case GamepadButton::Home:
+        case GamepadButton::Count: break;
+    }
+
+    return -1;
+}
+
+D3GamepadType gamepadTypeFor(GamepadFamily family)
+{
+    switch (family)
+    {
+        case GamepadFamily::Nintendo: return D3_GAMEPAD_NINTENDO;
+        case GamepadFamily::PlayStation: return D3_GAMEPAD_PLAYSTATION;
+        case GamepadFamily::Xbox:
+        case GamepadFamily::Generic: break;
+    }
+
+    return D3_GAMEPAD_XINPUT;
+}
+
+const char* gamepadTypeName(D3GamepadType type)
+{
+    switch (type)
+    {
+        case D3_GAMEPAD_NINTENDO: return "Nintendo-like";
+        case D3_GAMEPAD_PLAYSTATION: return "Playstation-like";
+        case D3_GAMEPAD_PLAYSTATION_OLD: return "Playstation2/3-like";
+        case D3_GAMEPAD_XINPUT: break;
+    }
+
+    return "XBox-like";
+}
+
+void appendJoystickPoll(int action, int value)
+{
+    // Read only by idUsercmdGen::Joystick, which only runs with the pad on.
+    if (!in_useGamepad.GetBool())
+        return;
+
+    // And it may not run for a while (a long load), so a backlog is bounded:
+    // the oldest edges go first, and the axes are state, not polls.
+    if (joystickPolls.Num() >= 256)
+        joystickPolls.RemoveIndex(0);
+
+    joystickPolls.Append(JoystickPoll {action, value});
+}
+
+// A key from the pad: queued for idEventLoop like any other, under the same
+// ownership rule, but not polled as a keyboard key - idUsercmdGen hears the
+// pad's buttons as joystick polls and its stick and trigger keys from the axes,
+// as it did under SDL. MOUSE1, the click in a cursor GUI, is polled as the
+// mouse button it stands for.
+void padKey(int key, bool down)
+{
+    if (key <= 0 || key >= K_LAST_KEY)
+        return;
+
+    if (down ? buttonStates[key] : (!buttonStates[key] || keyOwners[key] != Feed::gamepad))
+        return;
+
+    debugKey(key, down, Feed::gamepad, "");
+    keyOwners[key] = Feed::gamepad;
+
+    auto event = sysEvent_t {};
+
+    event.evType = SE_KEY;
+    event.evValue = key;
+    event.evValue2 = down ? 1 : 0;
+
+    pushEvent(event);
+
+    buttonStates[key] = down;
+
+    if (key == K_MOUSE1)
+        mousePolls.Append(MousePoll {M_ACTION1, down ? 1 : 0});
+}
+
+void padButtonDown(GamepadButton button)
+{
+    const auto index = (int) button;
+
+    if (padHeldKeys[index] != 0)
+        return;
+
+    if (!in_useGamepad.GetBool())
+    {
+        common->Warning("Gamepad support is disabled! Set the in_useGamepad CVar to 1 to enable it!\n");
+        return;
+    }
+
+    const auto jEvent = joyEventFor(button);
+
+    if (jEvent < 0)
+        return;
+
+    auto key = K_FIRST_JOY + (jEvent - J_ACTION_FIRST);
+
+    // Start is Escape, always: it opens and closes the menu, skips a
+    // cinematic, and cannot be bound.
+    if (button == GamepadButton::Start)
+        key = K_ESCAPE;
+    // With a cursor GUI in the world up, South and North click (North is what
+    // Doom 3 BFG clicks with).
+    else if ((button == GamepadButton::South || button == GamepadButton::North)
+             && D3_IN_interactiveIngameGuiActive && sessLocal.GetActiveMenu() == nullptr)
+        key = K_MOUSE1;
+
+    // Held through another feed: nothing to press, and nothing for the
+    // release to let go of.
+    if (buttonStates[key])
+        return;
+
+    padHeldKeys[index] = key;
+
+    if (key >= K_FIRST_JOY && key <= K_LAST_JOY)
+        appendJoystickPoll(jEvent, 1);
+
+    padKey(key, true);
+}
+
+void padButtonUp(GamepadButton button)
+{
+    const auto index = (int) button;
+    const auto key = padHeldKeys[index];
+
+    if (key == 0)
+        return;
+
+    padHeldKeys[index] = 0;
+
+    if (key >= K_FIRST_JOY && key <= K_LAST_JOY)
+        appendJoystickPoll(J_ACTION_FIRST + (key - K_FIRST_JOY), 0);
+
+    padKey(key, false);
+}
+
+// A button going down on the first pad or up on the last, the menu asked
+// first. A release always reaches the engine too, so nothing pressed before
+// the menu took focus stays down.
+void padButtonChanged(GamepadButton button, bool down)
+{
+    const auto menuUsedIt = dhewm3::ImGuiBackend::gamepadButton(button, down);
+
+    if (!down)
+        padButtonUp(button);
+    else if (!menuUsedIt)
+        padButtonDown(button);
+}
+
+Pad* findPad(int id)
+{
+    for (auto& pad: pads)
+        if (pad.id == id)
+            return &pad;
+
+    return nullptr;
+}
+
+bool anyPadHolds(int index)
+{
+    for (const auto& pad: pads)
+        if (pad.held[(size_t) index])
+            return true;
+
+    return false;
+}
+
+// The bindings in base/gamepad.cfg (or gamepad-d3xp.cfg), which upstream ships
+// to be exec'd by hand. A browser has no base/ to put them in and no file to
+// exec, and a pad that does nothing in game until the player has bound twenty
+// keys is a pad that does not work - so a pad gets them when it connects and
+// nothing at all is bound to it. A single binding of the player's own (save
+// the touch stick's, which binds the left stick's four keys to what these do
+// too) and none of this happens.
+void bindDefaultPadKeys()
+{
+    for (auto key = (int) K_FIRST_JOY; key <= (int) K_LAST_JOY; ++key)
+    {
+        if (key >= K_JOY_STICK1_UP && key <= K_JOY_STICK1_RIGHT)
+            continue;
+
+        const auto* binding = idKeyInput::GetBinding(key);
+
+        if (binding != nullptr && binding[0] != '\0')
+            return;
+    }
+
+    const auto* game = cvarSystem->GetCVarString("fs_game");
+    const auto d3xp = idStr::Icmp(game, "d3xp") == 0 || idStr::Icmp(game, "d3le") == 0;
+
+    const struct
+    {
+        int key;
+        const char* base;
+        const char* d3xp;
+    } bindings[] = {
+        {K_JOY_BTN_SOUTH, "_moveUp", "_moveUp"},
+        {K_JOY_BTN_WEST, "_impulse13", "_impulse13"},
+        {K_JOY_BTN_BACK, "_impulse19", "_impulse19"},
+        {K_JOY_BTN_LSTICK, "_speed", "_speed"},
+        {K_JOY_BTN_RSTICK, "_moveDown", "_moveDown"},
+        {K_JOY_BTN_LSHOULDER, "_impulse15", "_impulse15"},
+        {K_JOY_BTN_RSHOULDER, "_impulse14", "_impulse14"},
+        {K_JOY_DPAD_UP, "_impulse5", "_impulse8"},
+        {K_JOY_DPAD_DOWN, "_impulse8", "_impulse11"},
+        {K_JOY_DPAD_LEFT, "_impulse9", "_impulse12"},
+        {K_JOY_DPAD_RIGHT, "_impulse0", "_impulse1"},
+        {K_JOY_STICK1_UP, "_forward", "_forward"},
+        {K_JOY_STICK1_DOWN, "_back", "_back"},
+        {K_JOY_STICK1_LEFT, "_moveLeft", "_moveLeft"},
+        {K_JOY_STICK1_RIGHT, "_moveRight", "_moveRight"},
+        {K_JOY_STICK2_UP, "_lookUp", "_lookUp"},
+        {K_JOY_STICK2_DOWN, "_lookDown", "_lookDown"},
+        {K_JOY_STICK2_LEFT, "_left", "_left"},
+        {K_JOY_STICK2_RIGHT, "_right", "_right"},
+        {K_JOY_TRIGGER1, "_impulse11", "_impulse0"},
+        {K_JOY_TRIGGER2, "_attack", "_attack"},
+    };
+
+    for (const auto& binding: bindings)
+    {
+        const auto* current = idKeyInput::GetBinding(binding.key);
+
+        if (current == nullptr || current[0] == '\0')
+            idKeyInput::SetBinding(binding.key, d3xp ? binding.d3xp : binding.base);
+    }
+
+    common->Printf("Gamepad: nothing was bound to it, so it has the bindings of %s now "
+                   "(Settings > Controls changes them)\n",
+                   d3xp ? "base/gamepad-d3xp.cfg" : "base/gamepad.cfg");
+}
+
+// The pads GameInput lists now, before the frame's events: a new one is
+// announced and gets its layout. Also on the frame drainGameInput otherwise
+// skips, so a pad connected before the engine started is known.
+void padsConnected(const GameInputFrame& frame)
+{
+    for (auto& pad: pads)
+        pad.isNew = false;
+
+    for (const auto& state: frame.gamepads())
+    {
+        if (findPad(state.id()) != nullptr)
+            continue;
+
+        auto pad = Pad {};
+
+        pad.id = state.id();
+        pad.isNew = true;
+        pads.push_back(pad);
+
+        const auto type = gamepadTypeFor(state.family());
+
+        common->Printf("Gamepad %d connected, as type %s\n", state.id(), gamepadTypeName(type));
+
+        // The binding names follow the layout, and the main menu's bindings
+        // window redraws them when the cvar says it changed.
+        if (type != gamepadType)
+        {
+            gamepadType = type;
+
+            if (joy_gamepadLayout.GetInteger() == -1)
+                joy_gamepadLayout.SetModified();
+        }
+
+        padBindingsPending = true;
+    }
+}
+
+// The pads GameInput no longer lists, after the frame's events: whatever one
+// still held is let go of, unless another pad holds it too.
+void padsDisconnected(const GameInputFrame& frame)
+{
+    const auto& listed = frame.gamepads();
+
+    for (auto index = 0; index < (int) pads.size();)
+    {
+        const auto id = pads[(size_t) index].id;
+        auto present = false;
+
+        for (const auto& state: listed)
+            present = present || state.id() == id;
+
+        if (present)
+        {
+            ++index;
+            continue;
+        }
+
+        const auto held = pads[(size_t) index].held;
+
+        pads.erase(pads.begin() + index);
+
+        for (auto button = 0; button < numPadButtons; ++button)
+            if (held[(size_t) button] && !anyPadHolds(button))
+                padButtonChanged((GamepadButton) button, false);
+
+        common->Printf("Gamepad %d disconnected\n", id);
+    }
+}
+
+// One GamepadDown or GamepadUp, in the order the frame has them, so a tap
+// between two frames is a press and a release.
+void padEvent(const InputEvent& event)
+{
+    auto* pad = findPad(event.gamepad);
+    const auto index = (int) event.code;
+
+    if (pad == nullptr || index < 0 || index >= numPadButtons)
+        return;
+
+    const auto bit = (size_t) index;
+
+    if (event.type == InputEventType::GamepadDown)
+    {
+        if (pad->isNew)
+        {
+            pad->ignored.set(bit);
+            return;
+        }
+
+        if (pad->held[bit])
+            return;
+
+        const auto wasHeld = anyPadHolds(index);
+
+        pad->held.set(bit);
+
+        if (!wasHeld)
+            padButtonChanged((GamepadButton) index, true);
+    }
+    else
+    {
+        if (pad->ignored[bit])
+        {
+            pad->ignored.reset(bit);
+            return;
+        }
+
+        if (!pad->held[bit])
+            return;
+
+        pad->held.reset(bit);
+
+        if (!anyPadHolds(index))
+            padButtonChanged((GamepadButton) index, false);
+    }
+}
+
+// The axes, once a frame after the events.
+void padAxesChanged(const GameInputFrame& frame)
+{
+    if (padBindingsPending && common->IsInitialized())
+    {
+        padBindingsPending = false;
+        bindDefaultPadKeys();
+    }
+
+    // Each axis from the pad that pushes it furthest, in eacp's convention:
+    // sticks -1..1 with y up, triggers 0..1, raw.
+    float merged[numPadAxes] = {};
+
+    for (const auto& state: frame.gamepads())
+    {
+        for (auto axis = 0; axis < numPadAxes; ++axis)
+        {
+            const auto value = state.axis((GamepadAxis) axis);
+
+            if (std::fabs(value) > std::fabs(merged[axis]))
+                merged[axis] = value;
+        }
+    }
+
+    const auto connected = !frame.gamepads().empty();
+    const auto menuUsesThem = dhewm3::ImGuiBackend::gamepadAxes(merged, connected);
+
+    float axes[MAX_JOYSTICK_AXIS] = {};
+
+    if (connected && !menuUsesThem && in_useGamepad.GetBool())
+    {
+        axes[AXIS_LEFT_X] = merged[(int) GamepadAxis::LeftX];
+        axes[AXIS_LEFT_Y] = -merged[(int) GamepadAxis::LeftY];
+        axes[AXIS_RIGHT_X] = merged[(int) GamepadAxis::RightX];
+        axes[AXIS_RIGHT_Y] = -merged[(int) GamepadAxis::RightY];
+        axes[AXIS_LEFT_TRIG] = merged[(int) GamepadAxis::LeftTrigger];
+        axes[AXIS_RIGHT_TRIG] = merged[(int) GamepadAxis::RightTrigger];
+    }
+
+    memcpy(padAxes, axes, sizeof(padAxes));
+
+    if (connected)
+        reportPadAxes = true;
+
+    // The directions as keys, past half way - SDL's 16384 of 32767.
+    constexpr auto half = 0.5f;
+
+    padKey(K_JOY_STICK1_LEFT, axes[AXIS_LEFT_X] < -half);
+    padKey(K_JOY_STICK1_RIGHT, axes[AXIS_LEFT_X] > half);
+    padKey(K_JOY_STICK1_UP, axes[AXIS_LEFT_Y] < -half);
+    padKey(K_JOY_STICK1_DOWN, axes[AXIS_LEFT_Y] > half);
+    padKey(K_JOY_STICK2_LEFT, axes[AXIS_RIGHT_X] < -half);
+    padKey(K_JOY_STICK2_RIGHT, axes[AXIS_RIGHT_X] > half);
+    padKey(K_JOY_STICK2_UP, axes[AXIS_RIGHT_Y] < -half);
+    padKey(K_JOY_STICK2_DOWN, axes[AXIS_RIGHT_Y] > half);
+    padKey(K_JOY_TRIGGER1, axes[AXIS_LEFT_TRIG] > half);
+    padKey(K_JOY_TRIGGER2, axes[AXIS_RIGHT_TRIG] > half);
+
+    // The sticks for the menu cursor, every 16 ms as sys/events.cpp sent
+    // them, in percent past the dead zone; idUserInterfaceLocal ignores the
+    // rest, and a zero.
+    static auto lastSent = 0;
+    const auto now = Sys_Milliseconds();
+
+    if (now - lastSent < 16)
+        return;
+
+    lastSent = now;
+
+    const auto deadZone = idMath::ClampFloat(0.0f, 0.99f, joy_deadZone.GetFloat());
+
+    for (auto axis = (int) AXIS_LEFT_X; axis <= (int) AXIS_RIGHT_Y; ++axis)
+    {
+        auto value = std::fabs(axes[axis]);
+
+        if (value < deadZone)
+            continue;
+
+        value = (value - deadZone) / (1.0f - deadZone);
+
+        const auto percent = (int) (value * 100.0f) * (axes[axis] < 0.0f ? -1 : 1);
+
+        if (percent == 0)
+            continue;
+
+        auto event = sysEvent_t {};
+
+        event.evType = SE_JOYSTICK;
+        event.evValue = axis;
+        event.evValue2 = percent;
+
+        pushEvent(event);
+    }
+}
+
+} // namespace
+
+/*
+===============
+Sys_SetInteractiveIngameGuiActive
+
+Tell the input system that currently an interactive *ingame* UI has focus, so
+there is an active cursor. Used for an ungodly hack to make gamepad button
+south (A) behave like the left mouse button in that case, so "clicking" with a
+gamepad in the PDA (and ingame GUIs) works as expected. Not set for proper
+menus like the main menu - the gamepad hacks for those are in
+idUserInterfaceLocal::HandleEvent(). Called with ui = NULL to clear the state.
+
+sys/events.cpp's, unchanged; idUsercmdGen reads the flag too, to move the
+cursor with the stick.
+===============
+*/
+void Sys_SetInteractiveIngameGuiActive(bool active, idUserInterface* ui)
+{
+    static idList<idUserInterface*> lastuis;
+
+    if (ui == nullptr)
+    {
+        // special case for clearing
+        D3_IN_interactiveIngameGuiActive = false;
+        lastuis.Clear();
+        return;
+    }
+
+    const auto idx = lastuis.FindIndex(ui);
+
+    if (sessLocal.GetActiveMenu() == nullptr && active)
+    {
+        // add ui to lastuis, if it has been activated and no proper menu
+        // (like main menu) is currently open
+        if (idx == -1)
+            lastuis.Append(ui);
+    }
+    else if (idx != -1)
+    {
+        // if the UI is in lastuis and has been deactivated, or there is a
+        // proper menu opened, remove it from the list. This both handles the
+        // regular deactivate case and works around main-menu-in-multiplayer
+        // weirdness: that menu calls idUserInterface::Activate() with activate
+        // = true twice, but on the first call sessLocal.GetActiveMenu() is NULL,
+        // so it is removed once it turns out to be a "proper" menu after all.
+        // The list rather than one UI is for an ingame UI that stays focused
+        // while the multiplayer main menu or the PDA opens over it.
+        lastuis.RemoveIndex(idx);
+    }
+
+    D3_IN_interactiveIngameGuiActive = lastuis.Num() != 0;
+}
+
+/*
+================================================================================
+
     the engine's side of the queue
 
 ================================================================================
@@ -1373,8 +2014,21 @@ void Sys_ClearEvents()
 
     keyPolls.SetNum(0, false);
     mousePolls.SetNum(0, false);
+    joystickPolls.SetNum(0, false);
 
     memset(buttonStates, 0, sizeof(buttonStates));
+
+    // The pads' buttons are forgotten with the keys they pressed: their
+    // releases, when they come, find nothing held. The axes are state and are
+    // read again next frame.
+    for (auto& pad: pads)
+    {
+        pad.held.reset();
+        pad.ignored.reset();
+    }
+
+    memset(padHeldKeys, 0, sizeof(padHeldKeys));
+    memset(padAxes, 0, sizeof(padAxes));
 }
 
 /*
@@ -1425,6 +2079,10 @@ static void drainGameInput()
         reportedBackend.assign(backend.data(), backend.size());
         common->Printf("GameInput: keyboard and mouse from %s\n", reportedBackend.c_str());
     }
+
+    // The pads first, the first drain included, so one connected before the
+    // engine started is known and its buttons can be heard from the next.
+    padsConnected(frame);
 
     // The first drain carries whatever was pressed while the engine was not yet
     // there to be told - the demo download, the boot - which the view's feed
@@ -1483,8 +2141,22 @@ static void drainGameInput()
                 if (inGameInputMode)
                     dhewm3::Input::relativeMotion(event.delta.x, event.delta.y);
                 break;
+
+            case InputEventType::GamepadDown:
+            case InputEventType::GamepadUp:
+                padEvent(event);
+                break;
+
+            // The frame's list of pads says the same, and is what
+            // padsConnected and padsDisconnected read.
+            case InputEventType::GamepadConnected:
+            case InputEventType::GamepadDisconnected:
+                break;
         }
     }
+
+    padsDisconnected(frame);
+    padAxesChanged(frame);
 
     // What the ring had no room for is summed into mouseDelta() and is in no
     // event, so the difference is the movement the events above missed.
@@ -1570,9 +2242,8 @@ void Sys_EndMouseInputEvents()
 
     names, and the rest of the input surface
 
-    No gamepad: it is a scope cut (plan.md §7) and eacp has no controller module
-    to build one on (§5, gap 10). The engine calls all of this every frame
-    whether or not anything is bound, so none of it may be left undefined.
+    The engine calls all of this every frame whether or not anything is bound,
+    so none of it may be left undefined.
 
 ================================================================================
 */
@@ -1696,16 +2367,109 @@ void Sys_InitScanTable()
 {
 }
 
-const char* Sys_GetLocalizedJoyKeyName(int)
+// The layout the pad's names follow: joy_gamepadLayout, or with -1 the one of
+// the pad that connected last.
+static int gamepadLayout()
 {
+    const auto layout = joy_gamepadLayout.GetInteger();
+
+    if (layout == -1)
+        return gamepadType;
+
+    if (layout < D3_GAMEPAD_XINPUT || layout > D3_GAMEPAD_PLAYSTATION_OLD)
+    {
+        common->Warning("joy_gamepadLayout has invalid value %d !\n", layout);
+        return D3_GAMEPAD_XINPUT;
+    }
+
+    return layout;
+}
+
+// The start button is not bindable, but the settings menu uses its name.
+const char* D3_GetGamepadStartButtonName()
+{
+    switch (gamepadLayout())
+    {
+        case D3_GAMEPAD_NINTENDO: return "Pad (+)";
+        case D3_GAMEPAD_PLAYSTATION: return "Pad Options";
+        default: return "Pad Start";
+    }
+}
+
+// sys/events.cpp's names (its SDL2 branch), kept short because Doom 3's
+// bindings window has little room for them. The four face buttons and Back
+// are named by the layout; eacp reports them by position, as SDL2 did with
+// SDL_GAMECONTROLLER_USE_BUTTON_LABELS off.
+const char* Sys_GetLocalizedJoyKeyName(int key)
+{
+    if (key < K_FIRST_JOY || key > K_LAST_JOY)
+        return nullptr;
+
+    if (key <= K_JOY_BTN_BACK)
+    {
+        //                                       South      East          West          North           Back
+        static const char* xboxBtnNames[5] = {"Pad A", "Pad B", "Pad X", "Pad Y", "Pad Back"};
+        static const char* nintendoBtnNames[5] = {"Pad B", "Pad A", "Pad Y", "Pad X", "Pad -"};
+        static const char* psBtnNames[5] = {"Pad Cross", "Pad Circle", "Pad Square", "Pad Triangle", "Pad Share"};
+
+        const auto index = key - K_JOY_BTN_SOUTH;
+
+        switch (gamepadLayout())
+        {
+            case D3_GAMEPAD_NINTENDO: return nintendoBtnNames[index];
+            case D3_GAMEPAD_PLAYSTATION_OLD:
+                if (key == K_JOY_BTN_BACK)
+                    return "Pad Select";
+                return psBtnNames[index];
+            case D3_GAMEPAD_PLAYSTATION: return psBtnNames[index];
+            default: return xboxBtnNames[index];
+        }
+    }
+
+    switch (key)
+    {
+        // Guide can't be used (it opens Steam, or the system's overlay), and
+        // Start is Escape, so neither can be bound.
+        case K_JOY_BTN_GUIDE:
+        case K_JOY_BTN_START: return nullptr;
+
+        case K_JOY_BTN_LSTICK: return "Pad LStick";
+        case K_JOY_BTN_RSTICK: return "Pad RStick";
+        case K_JOY_BTN_LSHOULDER: return "Pad LShoulder";
+        case K_JOY_BTN_RSHOULDER: return "Pad RShoulder";
+
+        case K_JOY_DPAD_UP: return "DPad Up";
+        case K_JOY_DPAD_DOWN: return "DPad Down";
+        case K_JOY_DPAD_LEFT: return "DPad Left";
+        case K_JOY_DPAD_RIGHT: return "DPad Right";
+
+        // Named for upstream's configs; eacp reports none of these five.
+        case K_JOY_BTN_MISC1: return "Pad Misc";
+        case K_JOY_BTN_RPADDLE1: return "Pad P1";
+        case K_JOY_BTN_LPADDLE1: return "Pad P3";
+        case K_JOY_BTN_RPADDLE2: return "Pad P2";
+        case K_JOY_BTN_LPADDLE2: return "Pad P4";
+
+        case K_JOY_STICK1_UP: return "Stick1 Up";
+        case K_JOY_STICK1_DOWN: return "Stick1 Down";
+        case K_JOY_STICK1_LEFT: return "Stick1 Left";
+        case K_JOY_STICK1_RIGHT: return "Stick1 Right";
+
+        case K_JOY_STICK2_UP: return "Stick2 Up";
+        case K_JOY_STICK2_DOWN: return "Stick2 Down";
+        case K_JOY_STICK2_LEFT: return "Stick2 Left";
+        case K_JOY_STICK2_RIGHT: return "Stick2 Right";
+
+        case K_JOY_TRIGGER1: return "Trigger 1";
+        case K_JOY_TRIGGER2: return "Trigger 2";
+
+        default: break;
+    }
+
     return nullptr;
 }
 
-const char* D3_GetGamepadStartButtonName()
-{
-    return "Pad Start";
-}
-
+// eacp's GameInput has no rumble on any platform.
 void Sys_SetRumble(int, int, int)
 {
 }
@@ -1732,8 +2496,6 @@ void Sys_SetRumble(int, int, int)
 
 ================================================================================
 */
-
-extern idCVar joy_deadZone; // framework/UsercmdGen.cpp
 
 namespace
 {
@@ -2000,52 +2762,88 @@ EMSCRIPTEN_KEEPALIVE void dhewm3_touch_pointer(float x, float y, int phase)
 }
 
 } // extern "C"
+#endif
+
+/*
+================================================================================
+
+    what idUsercmdGen polls for the pad
+
+    The pads' button edges in order, then all six axes - every time while
+    there is something to report, because the engine keeps the last value it
+    was told, so an axis has to be told again until it is back at zero.
+
+================================================================================
+*/
+
+namespace
+{
+// Whether the axes are reported at all: while a pad is connected (and once
+// after), or once the touch stick has been used.
+bool axesReported()
+{
+#ifdef __EMSCRIPTEN__
+    if (touchStickUsed)
+        return true;
+#endif
+
+    return reportPadAxes;
+}
+
+// The left stick is the touch stick's while a finger pushes it, the pads'
+// otherwise; the rest are the pads'.
+float reportedAxis(int axis)
+{
+#ifdef __EMSCRIPTEN__
+    const auto touchPushed = touchStickUsed && (touchStickX != 0.0f || touchStickY != 0.0f);
+
+    if (touchPushed && axis == AXIS_LEFT_X)
+        return touchStickX;
+
+    if (touchPushed && axis == AXIS_LEFT_Y)
+        return touchStickY;
+#endif
+
+    return padAxes[axis];
+}
+} // namespace
 
 int Sys_PollJoystickInputEvents(int)
 {
-    // The touch stick, both axes every time once it has been used: the engine
-    // keeps the last value it was told, and it is two events.
-    return touchStickUsed ? 2 : 0;
+    return joystickPolls.Num() + (axesReported() ? (int) MAX_JOYSTICK_AXIS : 0);
 }
 
 int Sys_ReturnJoystickInputEvent(const int n, int& action, int& value)
 {
-    if (!touchStickUsed || n < 0 || n > 1)
+    if (n < 0)
         return 0;
 
-    action = n == 0 ? J_AXIS_LEFT_X : J_AXIS_LEFT_Y;
-    value = (int) ((n == 0 ? touchStickX : touchStickY) * 32767.0f);
+    if (n < joystickPolls.Num())
+    {
+        action = joystickPolls[n].action;
+        value = joystickPolls[n].value;
+        return 1;
+    }
+
+    const auto axis = n - joystickPolls.Num();
+
+    if (!axesReported() || axis >= MAX_JOYSTICK_AXIS)
+        return 0;
+
+    action = J_AXIS_MIN + axis;
+    value = (int) (idMath::ClampFloat(-1.0f, 1.0f, reportedAxis(axis)) * 32767.0f);
 
     return 1;
 }
 
 void Sys_EndJoystickInputEvents()
 {
-}
-#else
-int Sys_PollJoystickInputEvents(int)
-{
-    return 0;
-}
+    joystickPolls.SetNum(0, false);
 
-int Sys_ReturnJoystickInputEvent(const int, int&, int&)
-{
-    return 0;
-}
-
-void Sys_EndJoystickInputEvents()
-{
-}
-#endif
-
-// Read by idUsercmdGenLocal::MakeCurrent (framework/UsercmdGen.cpp:922) to know
-// whether a cursor GUI is swallowing the gamepad's face buttons. There is no
-// gamepad here, so it never becomes true - but it is not the gamepad's
-// variable, it is the game's, and the game reads it every frame.
-bool D3_IN_interactiveIngameGuiActive = false;
-
-void Sys_SetInteractiveIngameGuiActive(bool, idUserInterface*)
-{
-    // The bookkeeping this does in sys/events.cpp exists only to decide the
-    // value above, and only the gamepad path reads it.
+    // The last pad has gone and its zeros have now been read.
+    if (pads.empty())
+    {
+        memset(padAxes, 0, sizeof(padAxes));
+        reportPadAxes = false;
+    }
 }

@@ -29,6 +29,10 @@ taken only from the feed that delivered its press. That is the whole rule
 against double delivery, and it is also what lets a key held across a mode
 change - W held while Esc opens the menu - be released exactly once.
 
+GameInput's gamepads are a third feed, in every mode: nothing else reports a
+pad, so there is nothing to deliver it twice. They are drained with the rest of
+GameInput's frame, and Input.cpp's "gamepads" section says what becomes of them.
+
 Everything here runs on the main thread. eacp delivers the view's input from the
 run loop and GPUView::update drives common->Frame() off the display link, both on
 that thread, so the queue behind this needs no lock: it is filled between frames
