@@ -23,7 +23,12 @@
 //
 // ?clearCache=1 drops the stored demo before anything is read, and
 // ?clearCache=all the settings and savegames too; the parameter is then taken
-// out of the address, so a reload does not do it again.
+// out of the address, so a reload does not do it again. The deletion starts at
+// once, before the settings are mounted and read back, so nothing of the old
+// config reaches this visit. The page's "delete all stored data" link
+// (index.html) reloads with clearCache=all and gameData=forget, and first sets
+// Module.dhewm3NoSave, which stops the page it leaves from saving the settings
+// it has in memory back on its way out.
 //
 // The player's own Doom 3, when the page chose it (sys/web/GameData.js, which
 // keeps it in the Origin Private File System): the same preRun waits for that
@@ -217,12 +222,16 @@ addToLibrary({
       const choice = Promise.resolve(Module['dhewm3GameData'] || {kind: 'demo'})
         .catch(() => ({kind: 'demo'}));
 
+      // The deletion asked for starts now, not once the choice is in: the
+      // parameter is already out of the address, so a reload while the
+      // chooser waits must not find it undone. The settings are mounted only
+      // after it.
+      const cleared = clear !== null && typeof indexedDB !== 'undefined'
+        ? Dhewm3Storage.clear(clear) : Promise.resolve();
+
       const run = async () => {
+        await cleared;
         const gameData = await choice;
-        if (clear !== null && typeof indexedDB !== 'undefined') {
-          await Dhewm3Storage.clear(clear);
-          clear = null;
-        }
         if (gameData.kind === 'full') {
           // The demo is not read back when the player's own Doom 3 is played:
           // half a gigabyte of memory for nothing.
@@ -248,11 +257,14 @@ addToLibrary({
       addEventListener('pagehide', () => Dhewm3Storage.save());
     },
 
-    // One save at a time; one asked for while another runs follows it.
+    // One save at a time; one asked for while another runs follows it. None
+    // once the page has asked for the stored data to be deleted
+    // (Module.dhewm3NoSave, set by index.html before it reloads with
+    // clearCache=all): the settings in memory would otherwise be written back.
     save() {
       clearTimeout(Dhewm3Storage.saveTimer);
       Dhewm3Storage.saveTimer = 0;
-      if (typeof indexedDB === 'undefined') return;
+      if (typeof indexedDB === 'undefined' || Module['dhewm3NoSave']) return;
       if (Dhewm3Storage.saving) {
         Dhewm3Storage.saveAgain = true;
         return;

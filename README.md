@@ -313,6 +313,12 @@ for that visit only) and read from there on later visits. `?gameData=choose`,
 delete the stored files. Phones and tablets get the demo only: the full game does not fit
 in the memory their browsers allow a page.
 
+**Delete all stored data**, the link under the start panel, asks first and then deletes
+everything the page keeps in the browser: the demo, the settings, the savegames and your
+own Doom 3 files. Use it when a setting has left the game unusable, a black screen after
+too high a resolution for example. `?clearCache=1` deletes only the stored demo, and
+`?clearCache=all` the demo, the settings and the savegames, with no question asked.
+
 This is the build CI makes: [.github/workflows/pages.yml](.github/workflows/pages.yml)
 builds it on every push to `master` and deploys it to GitHub Pages, at
 https://eyalamirmusic.github.io/dhewm3/. With

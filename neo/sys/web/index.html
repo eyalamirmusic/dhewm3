@@ -25,7 +25,11 @@
   from (see neo/sys/web/DemoFetch.js); arg=<argument>, repeated, is passed to
   the engine (e.g. ?arg=%2Bset&arg=com_showFPS&arg=1); clearCache=1 deletes
   the demo kept in the browser, clearCache=all the settings and savegames too
-  (neo/sys/web/Storage.js); gpuFallback=1 starts with the Low graphics preset
+  (neo/sys/web/Storage.js). The "delete all stored data" link under the panel
+  asks first, then reloads with clearCache=all&gameData=forget: everything
+  goes - demo, settings, savegames and the player's own Doom 3 files - which is
+  the way back from a setting that left the game unusable (a black screen
+  after too high a resolution, say). gpuFallback=1 starts with the Low graphics preset
   (what the page reloads with when the GPU device was lost); lowMemory=1 or 0
   overrides the guess that this is a phone or tablet, which is put on the Low
   preset once;
@@ -200,14 +204,16 @@
         The game data is the free Doom 3 demo (id Software), downloaded from its
         original host the first time the game starts - about 485 MB - and then
         kept in this browser, with your settings and savegames, for the next visit
-        (<a id="clear" href="?clearCache=1">delete the stored demo</a><span id="ownLinkWrap"> -
+        (<a id="clear" href="?clearCache=all&amp;gameData=forget">delete all stored data: the demo,
+        settings and savegames</a><span id="ownLinkWrap"> -
         <a id="useOwn" href="?gameData=choose">use my Doom 3 files</a></span>).
       </span>
       <span id="noteFull" hidden>
         The game data is your own Doom 3, kept in this browser's storage with your
         settings and savegames
         (<a id="switchDemo" href="?gameData=demo">switch to the demo</a> -
-        <a id="forgetOwn" href="?gameData=forget">forget my Doom 3 files</a>).
+        <a id="forgetOwn" href="?clearCache=all&amp;gameData=forget">delete all stored data: my Doom 3
+        files, settings and savegames</a>).
       </span>
       Runs on WebGPU: a recent Chrome or Edge on a desktop is the safest bet.
       A gamepad works too: the browser only shows it to the game once one of
@@ -434,10 +440,35 @@
         url.searchParams.set(name, value);
         location.href = url.href;
     });
-    goWith('clear', 'clearCache', '1');
     goWith('useOwn', 'gameData', 'choose');
     goWith('switchDemo', 'gameData', 'demo');
-    goWith('forgetOwn', 'gameData', 'forget');
+
+    // "Delete all stored data": everything this page keeps in the browser -
+    // the demo, the settings (dhewm.cfg) and savegames, and the player's own
+    // Doom 3 files - so a setting that left the game unusable (a resolution
+    // the GPU cannot take, a black screen) can be undone. Asked first, since
+    // the savegames go too. The reload carries clearCache=all (the demo, the
+    // settings and savegames: neo/sys/web/Storage.js, before it reads the
+    // settings back) and gameData=forget (the Doom 3 files and the remembered
+    // choice: neo/sys/web/GameData.js, which then shows the chooser).
+    // Module.dhewm3NoSave keeps this page, whose engine may be running, from
+    // writing the settings it has in memory back as it goes.
+    const deleteAll = id => $(id).addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!confirm('Delete everything dhewm3 keeps in this browser?\n\n' +
+                     'Your settings and savegames, the downloaded demo and your own Doom 3 ' +
+                     'files (if you added them) are deleted, and the game starts as on a first ' +
+                     'visit. Savegames cannot be recovered.'))
+            return;
+        if (globalThis.Module) Module.dhewm3NoSave = true;
+        const url = new URL(location.href);
+        url.searchParams.set('clearCache', 'all');
+        url.searchParams.set('gameData', 'forget');
+        location.href = url.href;
+    });
+    deleteAll('clear');
+    deleteAll('forgetOwn');
 
     // The chooser's buttons are not the click to play.
     $('choose').addEventListener('click', event => event.stopPropagation());

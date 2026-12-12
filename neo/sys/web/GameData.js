@@ -20,6 +20,9 @@
 //
 // What decides, in order:
 //   ?gameData=forget  the stored Doom 3 files are deleted, then the chooser
+//                     (with ?clearCache=all, what index.html's "delete all
+//                     stored data" link reloads with, sys/web/Storage.js then
+//                     deletes the demo, the settings and the savegames too)
 //   ?gameData=demo    the demo, remembered as the choice
 //   ?gameData=choose  the chooser (what "Use my Doom 3 files..." in the game's
 //                     menus reloads the page with, sys/web/web_main.cpp)
@@ -433,9 +436,11 @@
     // Resolves to {kind: 'demo'} or {kind: 'full', files: [{name, size, file}], stored}.
     const decide = async ({ui, memoryConstrained}) => {
         let action = null;
+        let wipeAll = false; // with clearCache=all, which sys/web/Storage.js carries out
         try {
             const url = new URL(location.href);
             action = url.searchParams.get('gameData');
+            wipeAll = url.searchParams.get('clearCache') === 'all';
             if (action !== null) {
                 url.searchParams.delete('gameData');
                 history.replaceState(history.state, '', url.href);
@@ -444,7 +449,9 @@
 
         if (action === 'forget') {
             await forget();
-            ui.flash('Your Doom 3 files were deleted from this browser.');
+            ui.flash(wipeAll ? 'Everything dhewm3 kept in this browser is deleted: the demo, your ' +
+                               'settings, your savegames and your Doom 3 files.'
+                             : 'Your Doom 3 files were deleted from this browser.', wipeAll ? 12000 : 8000, wipeAll);
             return choose(ui, memoryConstrained);
         }
         if (action === 'demo') {
