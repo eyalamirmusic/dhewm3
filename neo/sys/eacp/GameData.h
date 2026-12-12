@@ -97,6 +97,13 @@ bool saveFolder(const Check& check, bool useD3xp = false);
 // shut down and written its config.
 void restart();
 
+// First thing in main(): in a copy restart() started, waits (a few seconds at
+// most) for the copy that started it to be gone. On Windows the new copy is the
+// old one's child, and eacp quits an app whose parent exits (in builds that are
+// not Authenticode-signed: its parent-death watchdog, for IDEs), unless the
+// parent was already gone when its loop started. Does nothing otherwise.
+void waitForRestartingCopy();
+
 // Where the running engine's data came from, for the menus (set once at
 // startup by View::startEngine).
 enum class Source

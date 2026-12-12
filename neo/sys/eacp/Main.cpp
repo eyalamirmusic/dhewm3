@@ -1,5 +1,6 @@
 #include "App.h"
 
+#include "GameData.h"
 #include "Platform.h"
 
 #include "sys/platform.h"
@@ -10,6 +11,10 @@
 
 int main(int argc, char** argv)
 {
+	// A copy GameData::restart() started waits for the one it replaces to be
+	// gone, before the log is opened and before eacp's loop starts (GameData.h).
+	dhewm3::GameData::waitForRestartingCopy();
+
 	// Before anything reads a path or prints a line. The two hosts spell this
 	// differently and Platform.h says why: on macOS the paths have to be
 	// resolved first, because Posix_InitSignalHandlers opens its crash log next

@@ -260,6 +260,11 @@ std::string trimmed(const std::string& text)
 
 Source currentSource = Source::found;
 
+#if defined(_WIN32)
+// The process id of the copy that restart() is replacing, for the new copy.
+constexpr auto restartingCopyVariable = L"DHEWM3_RESTARTED_FROM";
+#endif
+
 #if !defined(__EMSCRIPTEN__)
 bool restartWanted = false;
 
@@ -306,6 +311,12 @@ void relaunchOnExit()
     GetModuleFileNameW(nullptr, module, (DWORD) (sizeof(module) / sizeof(module[0])));
 
     auto commandLine = std::wstring {GetCommandLineW()};
+
+    // Inherited by the new copy, which waits for this one to be gone before
+    // its event loop starts (waitForRestartingCopy).
+    SetEnvironmentVariableW(restartingCopyVariable,
+                            std::to_wstring(GetCurrentProcessId()).c_str());
+
     auto startup = STARTUPINFOW {};
     startup.cb = sizeof(startup);
     auto process = PROCESS_INFORMATION {};
@@ -613,6 +624,28 @@ void restart()
         cmdSystem->BufferCommandText(CMD_EXEC_APPEND, "quit\n");
     else
         exit(0);
+#endif
+}
+
+void waitForRestartingCopy()
+{
+#if defined(_WIN32)
+    wchar_t value[32] = {};
+
+    if (GetEnvironmentVariableW(restartingCopyVariable, value, 32) == 0)
+        return;
+
+    // Not handed on to whatever this copy starts.
+    SetEnvironmentVariableW(restartingCopyVariable, nullptr);
+
+    const auto pid = (DWORD) std::wcstoul(value, nullptr, 10);
+
+    if (auto* previous = OpenProcess(SYNCHRONIZE, FALSE, pid))
+    {
+        // It is on its way out already (relaunchOnExit runs in its exit).
+        WaitForSingleObject(previous, 10000);
+        CloseHandle(previous);
+    }
 #endif
 }
 
