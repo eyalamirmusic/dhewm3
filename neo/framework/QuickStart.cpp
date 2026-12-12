@@ -101,6 +101,30 @@ void QuickStart_f( const idCmdArgs& args )
 	Start();
 }
 
+// `gamedata [choose|demo|base|d3xp]`: the game data row's buttons, for the
+// console (and the command line: +gamedata choose).
+void GameData_f( const idCmdArgs& args )
+{
+	const char* what = args.Argc() > 1 ? args.Argv( 1 ) : "";
+	idStr whyNot;
+
+	if ( idStr::Icmp( what, "choose" ) == 0 ) {
+		if ( Sys_CanChooseGameData( whyNot ) ) {
+			Sys_ChooseGameData();
+		} else {
+			common->Printf( "%s\n", whyNot.c_str() );
+		}
+	} else if ( what[0] != '\0' && Sys_CanSwitchGameData( what ) ) {
+		Sys_SwitchGameData( what );
+	} else {
+		common->Printf( "Game data: %s\n", Sys_GameDataDescription() );
+		common->Printf( "usage: gamedata choose%s%s%s\n",
+			Sys_CanSwitchGameData( "demo" ) ? " | demo" : "",
+			Sys_CanSwitchGameData( "base" ) ? " | base" : "",
+			Sys_CanSwitchGameData( "d3xp" ) ? " | d3xp" : "" );
+	}
+}
+
 } // anonymous namespace
 
 int HotKey()
@@ -112,6 +136,8 @@ void Init()
 {
 	cmdSystem->AddCommand( "quickstart", QuickStart_f, CMD_FL_SYSTEM,
 		"starts a combat-heavy map with all weapons (devmap + give all)" );
+	cmdSystem->AddCommand( "gamedata", GameData_f, CMD_FL_SYSTEM,
+		"shows the game data, or switches it: choose (your own Doom 3), demo, base, d3xp - restarts" );
 }
 
 bool HandleKeyEvent( int key, bool down )
@@ -236,6 +262,11 @@ void Draw()
 		if ( ImGui::Button( "Hide", buttonSize ) ) {
 			open = false;
 		}
+
+		ImGui::Spacing();
+		ImGui::Separator();
+		ImGui::Spacing();
+		DrawGameDataRow();
 	}
 	wasFocused = ImGui::IsWindowFocused( ImGuiFocusedFlags_AnyWindow );
 	ImGui::End();
@@ -245,9 +276,51 @@ void Draw()
 	}
 }
 
+void DrawGameDataRow()
+{
+	ImGui::AlignTextToFramePadding();
+	ImGui::Text( "Game data: %s", Sys_GameDataDescription() );
+
+	// Each of these restarts (the desktop app) or reloads the page into its
+	// chooser: the data is chosen before the engine starts, never while it runs.
+	idStr whyNot;
+	if ( Sys_CanChooseGameData( whyNot ) ) {
+		ImGui::SameLine();
+		if ( ImGui::Button( "Use my Doom 3 files..." ) ) {
+			Sys_ChooseGameData();
+		}
+		if ( ImGui::IsItemHovered() ) {
+			ImGui::SetTooltip( "Play the full game from your own copy of Doom 3 (1.3.1, base/pak000-pak008.pk4).\n"
+			                   "dhewm3 restarts on it." );
+		}
+	} else if ( whyNot.Length() > 0 ) {
+		ImGui::TextDisabled( "%s", whyNot.c_str() );
+	}
+
+	if ( Sys_CanSwitchGameData( "d3xp" ) ) {
+		ImGui::SameLine();
+		if ( ImGui::Button( "Play Resurrection of Evil" ) ) {
+			Sys_SwitchGameData( "d3xp" );
+		}
+	}
+	if ( Sys_CanSwitchGameData( "base" ) ) {
+		ImGui::SameLine();
+		if ( ImGui::Button( "Play Doom 3" ) ) {
+			Sys_SwitchGameData( "base" );
+		}
+	}
+	if ( Sys_CanSwitchGameData( "demo" ) ) {
+		ImGui::SameLine();
+		if ( ImGui::Button( "Switch to the demo" ) ) {
+			Sys_SwitchGameData( "demo" );
+		}
+	}
+}
+
 #else // IMGUI_DISABLE
 
 void Draw() {}
+void DrawGameDataRow() {}
 
 #endif
 

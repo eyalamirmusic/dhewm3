@@ -16,6 +16,8 @@
 #include "sys/sys_imgui.h"
 #include "../libs/imgui/imgui_internal.h"
 
+#include "QuickStart.h" // the game data row
+
 #include "renderer/tr_local.h" // render cvars
 #include "sound/snd_local.h" // sound cvars
 #ifdef D3_SOUND_SOFTWARE_MIXER
@@ -2530,6 +2532,13 @@ static int PlayerNameInputTextCallback(ImGuiInputTextCallbackData* data)
 
 void DrawGameOptionsMenu()
 {
+	ImGui::Spacing();
+
+	// what the game runs on (the demo or the player's own Doom 3), and the way
+	// to change it - which restarts
+	QuickStart::DrawGameDataRow();
+	ImGui::Spacing();
+	ImGui::Separator();
 	ImGui::Spacing();
 
 	ImGuiInputTextFlags flags = ImGuiInputTextFlags_CallbackEdit | ImGuiInputTextFlags_CallbackCharFilter;

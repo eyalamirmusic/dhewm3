@@ -47,6 +47,11 @@ void Toggle();
 // `give all`, and hides the panel.
 void Start();
 
+// The "Game data: Doom 3 demo [Use my Doom 3 files...]" row (Sys_GameData* in
+// sys/sys_public.h): in this panel and in the settings menu's Game Options
+// tab. Inside an ImGui window, while ImGui is drawing.
+void DrawGameDataRow();
+
 } // namespace QuickStart
 
 #endif // NEO_FRAMEWORK_QUICKSTART_H_
