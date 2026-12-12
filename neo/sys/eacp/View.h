@@ -78,6 +78,14 @@ private:
     struct DemoScreen;
     void drawDemoScreen(GPU::Frame& frame);
 
+    // The demo screen's "Choose your Doom 3 folder..." (GameData.h): the OS's
+    // folder chooser, and a folder that holds Doom 3 starts the engine on it
+    // in place of the demo. In the browser, the page's chooser.
+    void chooseFolder();
+    Graphics::Rect chooseLink;
+    std::string chooseProblem;
+    bool choosing = false;
+
     // Made on the first refresh, and asked every refresh until the engine is
     // started whether there is game data to start it with.
     std::optional<DemoData> demoData;

@@ -24,6 +24,8 @@ the CD, and its existing fallback from base/ to demo/ does the rest.
 
 #pragma once
 
+#include "GameData.h"
+
 #include <eacp/Core/Utils/FilePath.h>
 
 #include <atomic>
@@ -84,17 +86,25 @@ public:
 
     // What goes in front of the engine's command line: fs_cdpath pointed at
     // the Resources folder when the demo there is what the engine will run on,
-    // and nothing when the engine found game data of its own. In front, so a
-    // +set the user typed still wins.
+    // fs_basepath (GameData.h) when it is the player's own Doom 3, and nothing
+    // when the engine found game data of its own. In front, so a +set the user
+    // typed still wins.
     std::vector<std::string> engineArguments() const;
+
+    // The player chose a folder holding Doom 3 on the startup screen: the
+    // demo's download (or unpack) stops, the folder is saved for the next
+    // start, and this is ready to start the engine on it.
+    void useFolder(const GameData::Check& check);
 
 private:
     void startDownload();
+    void stopDownload();
     void startUnpacking(const FilePath& installerPath);
     void fail(const std::string& reason);
 
     Stage current = Stage::ready;
     bool usingDemo = false;
+    std::vector<std::string> chosenArguments;
     FilePath directory;
     std::string problem;
 

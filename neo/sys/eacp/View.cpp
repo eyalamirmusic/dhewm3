@@ -277,15 +277,41 @@ void View::drawDemoScreen(GPU::Frame& frame)
     const auto line = text.lineHeight();
     const auto bar = Graphics::Rect {left, bounds.h * 0.5f - 10.0f, width, 20.0f};
 
-    // Two lines, because one is wider than the bar and a narrow window cuts it.
+    const auto link = Graphics::Color {1.0f, 0.62f, 0.45f};
+
+    // The way to the full game: a line that is clicked (mouseDown), recorded
+    // where it was drawn so the click can be told from one anywhere else.
+    // Short lines, because a narrow window cuts a long one.
+    const auto drawLink = [&](const char* label, float y)
+    {
+        const auto advance = text.measure(label);
+        text.draw(label, {left, y}, link);
+        sprites.fillRect({left, y + 3.0f, advance, 1.0f}, link);
+        chooseLink = {left, y - line, advance, line * 1.4f};
+    };
+
     const auto drawHint = [&](float y)
     {
+        chooseLink = {};
+
 #ifdef __EMSCRIPTEN__
-        // A page has no command line and no Doom 3 directory to point it at.
-        text.draw("Nothing is stored between visits: a reload downloads it again.", {left, y}, dim);
+        // The page chooses before the engine is loaded (sys/web/GameData.js),
+        // so the link goes back there.
+        auto whyNot = idStr {};
+
+        if (Sys_CanChooseGameData(whyNot))
+            drawLink("Use my Doom 3 files...", y);
+        else
+            text.draw(whyNot.c_str(), {left, y}, dim);
 #else
-        text.draw("To play the full game instead, quit and start dhewm3 with", {left, y}, dim);
-        text.draw("+set fs_basepath <your Doom 3 directory>", {left, y + line}, dim);
+        text.draw("To play the full Doom 3 instead:", {left, y}, dim);
+        drawLink(choosing ? "Choosing a folder..." : "Choose your Doom 3 folder...", y + line * 1.2f);
+        text.draw("(or start dhewm3 with +set fs_basepath <your Doom 3 folder>)",
+                  {left, y + line * 2.4f},
+                  dim);
+
+        if (!chooseProblem.empty())
+            text.draw(chooseProblem, {left, y + line * 3.6f}, red);
 #endif
     };
 
@@ -306,7 +332,7 @@ void View::drawDemoScreen(GPU::Frame& frame)
         text.draw("The Doom 3 demo could not be fetched", {left, bar.y}, bright);
         text.draw(reason, {left, bar.y + line * 1.5f}, red);
         text.draw(source, {left, bar.y + line * 2.5f}, dim);
-        text.draw("Click anywhere to try again.", {left, bar.y + line * 4.0f}, dim);
+        text.draw("Click anywhere else to try again.", {left, bar.y + line * 4.0f}, dim);
         drawHint(bar.y + line * 5.5f);
     }
     else
@@ -350,6 +376,46 @@ void View::drawDemoScreen(GPU::Frame& frame)
     text.flush(pass);
 }
 
+void View::chooseFolder()
+{
+#ifdef __EMSCRIPTEN__
+    Sys_ChooseGameData();
+#else
+    if (choosing)
+        return;
+
+    choosing = true;
+    chooseProblem.clear();
+
+    GameData::pick(
+        [this](const GameData::Picked& picked)
+        {
+            choosing = false;
+
+            if (engineStarted || !demoData)
+                return;
+
+            if (picked.cancelled)
+            {
+#ifdef __linux__
+                // No folder chooser in eacp on Linux yet, which looks like a
+                // cancel from here.
+                chooseProblem = "No folder was chosen. Without a folder dialog, use +set fs_basepath.";
+#endif
+                return;
+            }
+
+            if (!picked.check.ok)
+            {
+                chooseProblem = picked.check.problem;
+                return;
+            }
+
+            demoData->useFolder(picked.check);
+        });
+#endif
+}
+
 /*
     Input. Every one of these is a forwarder: what a key means is Doom 3's
     question and Input.cpp answers it, and a view that decided anything here
@@ -372,10 +438,16 @@ void View::keyUp(const Graphics::KeyEvent& event)
 void View::mouseDown(const Graphics::MouseEvent& event)
 {
     // Before the engine is started the only thing in the window is the demo
-    // screen, and the one thing a click does there is try a failed fetch again.
+    // screen. A click on its link chooses the full game's folder instead, and
+    // anywhere else tries a failed fetch again.
     if (!engineStarted)
     {
-        if (demoData)
+        const auto& r = chooseLink;
+
+        if (r.w > 0.0f && event.pos.x >= r.x && event.pos.x <= r.x + r.w
+            && event.pos.y >= r.y && event.pos.y <= r.y + r.h)
+            chooseFolder();
+        else if (demoData)
             demoData->retry();
 
         return;

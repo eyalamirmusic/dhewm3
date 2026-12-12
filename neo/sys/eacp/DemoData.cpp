@@ -1,4 +1,5 @@
 #include "DemoData.h"
+#include "GameData.h"
 
 #include <eacp/Core/App/AppEnvironment.h>
 #include <eacp/Core/Utils/File.h>
@@ -106,9 +107,15 @@ bool hasGameData(const std::string& root)
 // This runs before common->Init, which Sys_GetPath does not mind: the warnings
 // it prints on Windows go through idCommonLocal::VPrintf, which drops anything
 // printed before the cvar system is up.
-bool engineFindsGameData()
+//
+// `chosen` is the base path GameData.h saved (the player's own Doom 3), which
+// goes in front of the command line: the command line's still wins over it.
+bool engineFindsGameData(const std::string& chosen)
 {
     auto basepath = commandLineValue("fs_basepath");
+
+    if (basepath.empty())
+        basepath = chosen;
 
     if (basepath.empty())
     {
@@ -716,10 +723,33 @@ void DemoData::webFinished(std::string error)
 
 #endif // __EMSCRIPTEN__
 
-DemoData::DemoData()
+namespace
 {
-    if (engineFindsGameData())
+// The value `+set <name> <value>` in `arguments` gives, or nothing.
+std::string argumentValue(const std::vector<std::string>& arguments, const char* name)
+{
+    for (std::size_t i = 0; i + 2 < arguments.size(); ++i)
+        if (arguments[i] == "+set" && arguments[i + 1] == name)
+            return arguments[i + 2];
+
+    return {};
+}
+} // namespace
+
+DemoData::DemoData()
+    : chosenArguments(GameData::startupArguments())
+{
+    if (engineFindsGameData(argumentValue(chosenArguments, "fs_basepath")))
+    {
+        // What it finds is the folder the player chose unless the command
+        // line, or what is beside the app, says otherwise.
+        if (!chosenArguments.empty() && commandLineValue("fs_basepath").empty())
+            GameData::setSource(GameData::Source::saved);
+
         return;
+    }
+
+    chosenArguments.clear();
 
     usingDemo = true;
 
@@ -739,10 +769,53 @@ DemoData::DemoData()
     directory = OnlineResources::get().getDirectory();
 #endif
 
+    GameData::setSource(GameData::Source::demo);
+
     if (File {pk4Path(directory)}.exists())
         return;
 
     startDownload();
+}
+
+void DemoData::useFolder(const GameData::Check& check)
+{
+    if (!check.ok)
+        return;
+
+    stopDownload();
+
+    GameData::saveFolder(check);
+    chosenArguments = GameData::startupArguments();
+    usingDemo = false;
+    problem.clear();
+    current = Stage::ready;
+    GameData::setSource(GameData::Source::saved);
+
+    Sys_Printf("Using Doom 3 in %s instead of the demo\n", check.root.c_str());
+}
+
+void DemoData::stopDownload()
+{
+    cancelled = true;
+
+    if (unpacker.joinable())
+        unpacker.join();
+
+    // Abandons the transfer: what it had on disk stays for the next time the
+    // demo is wanted.
+    installer.reset();
+
+#ifdef __EMSCRIPTEN__
+    if (webStream != nullptr)
+    {
+        activeWebStream = nullptr;
+        dhewm3_demo_fetch_abort();
+        webStream->discard();
+        webStream.reset();
+    }
+#endif
+
+    cancelled = false;
 }
 
 DemoData::~DemoData()
@@ -828,7 +901,7 @@ void DemoData::retry()
 std::vector<std::string> DemoData::engineArguments() const
 {
     if (!usingDemo)
-        return {};
+        return chosenArguments;
 
     return {"+set", "fs_cdpath", directory.str()};
 }

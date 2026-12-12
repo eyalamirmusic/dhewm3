@@ -849,6 +849,8 @@ set(src_sys
 	sys/eacp/View.cpp
 	sys/eacp/DemoData.h
 	sys/eacp/DemoData.cpp
+	sys/eacp/GameData.h
+	sys/eacp/GameData.cpp
 	sys/eacp/Platform.h
 	sys/eacp/GLimp.cpp
 	sys/eacp/Input.h
@@ -1091,6 +1093,14 @@ if(CORE)
 
 	if(CURL_FOUND)
 		target_link_libraries(dhewm3 PRIVATE CURL::libcurl)
+	endif()
+
+	# Whether a Doom 3 the player points the app at may be started as
+	# Resurrection of Evil (sys/eacp/GameData.cpp): only with the d3xp game
+	# library built beside the executable.
+	if(D3XP AND NOT HARDLINK_GAME)
+		set_property(SOURCE sys/eacp/GameData.cpp APPEND PROPERTY
+			COMPILE_DEFINITIONS DHEWM3_HAS_D3XP)
 	endif()
 
 	# D3_EACP used to mark the shared engine sources that still had a platform

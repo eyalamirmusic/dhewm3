@@ -13,9 +13,12 @@ runtime), and the window, the input, the GPU and the main loop are eacp's
 A page's file system is Emscripten's in-memory one: empty at the start, and
 gone on a reload. The game data is the demo sys/eacp/DemoData.cpp streams into
 it, handed to the engine as fs_cdpath; the base path is an empty directory, so
-the engine's own search finds nothing there and falls back to the demo. What
+the engine's own search finds nothing there and falls back to the demo - unless
+the player chose their own Doom 3 on the page (sys/web/GameData.js), whose paks
+sys/web/Storage.js writes to the base path's base/ before main(). What
 outlives a reload is sys/web/Storage.js's: the save path (config, savegames)
-is kept in the browser's IndexedDB, and so is a copy of the demo pk4.
+is kept in the browser's IndexedDB, and so is a copy of the demo pk4; the
+player's own Doom 3 is kept in the Origin Private File System.
 
 ===========================================================================
 */
@@ -37,6 +40,7 @@ is kept in the browser's IndexedDB, and so is a copy of the demo pk4.
 #include "idlib/Str.h"
 #include "framework/Common.h"
 #include "framework/CmdSystem.h"
+#include "framework/CVarSystem.h"
 #include "sys/sys_local.h"
 #include "sys/posix/posix_public.h"
 
@@ -257,6 +261,59 @@ EM_JS( int, dhewm3_force_low_graphics, ( void ), {
 
 bool Sys_ForceLowGraphics( void ) {
 	return dhewm3_force_low_graphics() != 0;
+}
+
+/*
+================
+Sys_CanChooseGameData
+Sys_ChooseGameData
+Sys_CanSwitchGameData
+Sys_SwitchGameData
+
+The page chooses the game data before the engine is loaded
+(sys/web/GameData.js), so a choice made in the menus reloads it into that:
+?gameData=choose shows its chooser, ?gameData=demo goes back to the demo.
+Sys_GameDataDescription is the desktop's (sys/eacp/GameData.cpp): it goes by
+fs_game, which is the same question here.
+
+A phone or tablet is not offered the full game: its 1.5 GB of paks would sit
+in the in-memory file system, which is far more than such a browser lets a
+page have (the page blocks it too).
+================
+*/
+EM_JS( void, dhewm3_reload_with_game_data, ( const char *what ), {
+	const url = new URL( location.href );
+	url.searchParams.set( 'gameData', UTF8ToString( what ) );
+	location.href = url.href;
+} );
+
+bool Sys_CanChooseGameData( idStr &whyNot ) {
+	if ( Sys_IsMemoryConstrainedDevice() ) {
+		whyNot = "The full game needs about 1.5 GB: more than a phone or tablet browser allows.";
+		return false;
+	}
+	whyNot.Clear();
+	return true;
+}
+
+void Sys_ChooseGameData( void ) {
+	idStr whyNot;
+	if ( !Sys_CanChooseGameData( whyNot ) ) {
+		return;
+	}
+	Sys_SaveFilesSoon();
+	dhewm3_reload_with_game_data( "choose" );
+}
+
+bool Sys_CanSwitchGameData( const char *to ) {
+	return idStr::Icmp( to, "demo" ) == 0
+		&& idStr::Icmp( cvarSystem->GetCVarString( "fs_game" ), "demo" ) != 0;
+}
+
+void Sys_SwitchGameData( const char *to ) {
+	if ( Sys_CanSwitchGameData( to ) ) {
+		dhewm3_reload_with_game_data( "demo" );
+	}
 }
 
 /*

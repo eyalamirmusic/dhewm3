@@ -282,6 +282,26 @@ const char *	Sys_TimeStampToStr( ID_TIME_T timeStamp );
 
 bool			Sys_GetPath(sysPath_t type, idStr &path);
 
+// The game data the engine runs on, and the way to another (sys/eacp/GameData.cpp
+// on the desktop, sys/web/web_main.cpp in the browser). It is chosen before the
+// engine starts - on the startup screen, or on the page - so a choice made from
+// the menus (Quick Start, Settings > Game Options) restarts: the desktop app
+// relaunches itself, the page reloads into its chooser.
+//
+// "Doom 3 demo", "Doom 3" or "Doom 3: Resurrection of Evil", for the menus.
+const char *	Sys_GameDataDescription( void );
+// Whether "Use my Doom 3 files..." can be offered; whyNot says why not (a
+// phone's browser has too little memory for the full game).
+bool			Sys_CanChooseGameData( idStr &whyNot );
+// Desktop: the folder chooser, a check that it is Doom 3, then a restart on
+// it. Browser: the page's chooser.
+void			Sys_ChooseGameData( void );
+// The other switches the menus offer, by name: "demo" (back to the demo, when
+// a chosen Doom 3 is running), "d3xp" and "base" (Resurrection of Evil and back,
+// when the chosen Doom 3 has it and this build can run it).
+bool			Sys_CanSwitchGameData( const char *to );
+void			Sys_SwitchGameData( const char *to );
+
 #ifdef __EMSCRIPTEN__
 // The web build keeps fs_savepath in the browser's storage (sys/web/Storage.js);
 // called once a file was written or removed, so it is saved there shortly after.
