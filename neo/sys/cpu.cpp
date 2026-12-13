@@ -26,11 +26,6 @@ If you have questions concerning this license or the applicable additional terms
 ===========================================================================
 */
 
-#include <float.h>
-
-// MSVC header intrin.h uses strcmp and errors out when not set
-#define IDSTR_NO_REDIRECT
-
 #include "sys/platform.h"
 #include "framework/Common.h"
 
@@ -40,14 +35,14 @@ If you have questions concerning this license or the applicable additional terms
 #undef NO_CPUID
 #endif
 
+// cpuid and the MXCSR are read with GCC-style inline asm, which only x86_64
+// GCC/clang has. MSVC for x64 has no inline asm, so it goes without, as before.
 #if defined(__GNUC__)
-	#if !defined(__i386__) && !defined(__x86_64__)
+	#if !defined(__x86_64__)
 		#define NO_CPUID
 	#endif
 #elif defined(_MSC_VER)
-	#if !defined(_M_IX86)
-		#define NO_CPUID
-	#endif
+	#define NO_CPUID
 #else
 #error unsupported compiler
 #endif
@@ -60,41 +55,17 @@ void Sys_FPU_SetFTZ(bool enable) {
 }
 #else
 
-#if defined(__GNUC__)
 static inline void CPUid(int index, int *a, int *b, int *c, int *d) {
-#if __x86_64__
-#	define REG_b "rbx"
-#	define REG_S "rsi"
-#elif __i386__
-#	define REG_b "ebx"
-#	define REG_S "esi"
-#endif
 	*a = *b = *c = *d = 0;
 
 	__asm__ volatile
-	(	"mov %%" REG_b ", %%" REG_S "\n\t"
+	(	"mov %%rbx, %%rsi\n\t"
 		"cpuid\n\t"
-		"xchg %%" REG_b ", %%" REG_S
+		"xchg %%rbx, %%rsi"
 		:	"=a" (*a), "=S" (*b),
 			"=c" (*c), "=d" (*d)
 		: "0" (index));
 }
-#elif defined(_MSC_VER)
-#include <intrin.h>
-static inline void CPUid(int index, int *a, int *b, int *c, int *d) {
-	int info[4] = { };
-
-	// VS2005 and up
-	__cpuid(info, index);
-
-	*a = info[0];
-	*b = info[1];
-	*c = info[2];
-	*d = info[3];
-}
-#else
-#error unsupported compiler
-#endif
 
 #define c_SSE3		(1 << 0)
 #define d_MMX		(1 << 23)
@@ -129,17 +100,8 @@ static inline bool HasSSE3() {
 #define MXCSR_DAZ	(1 << 6)
 #define MXCSR_FTZ	(1 << 15)
 
-#ifdef _MSC_VER
-#define STREFLOP_FSTCW(cw) do { short tmp; __asm { fstcw tmp }; (cw) = tmp; } while (0)
-#define STREFLOP_FLDCW(cw) do { short tmp = (cw); __asm { fclex }; __asm { fldcw tmp }; } while (0)
-#define STREFLOP_STMXCSR(cw) do { int tmp; __asm { stmxcsr tmp }; (cw) = tmp; } while (0)
-#define STREFLOP_LDMXCSR(cw) do { int tmp = (cw); __asm { ldmxcsr tmp }; } while (0)
-#else
-#define STREFLOP_FSTCW(cw) do { asm volatile ("fstcw %0" : "=m" (cw) : ); } while (0)
-#define STREFLOP_FLDCW(cw) do { asm volatile ("fclex \n fldcw %0" : : "m" (cw)); } while (0)
 #define STREFLOP_STMXCSR(cw) do { asm volatile ("stmxcsr %0" : "=m" (cw) : ); } while (0)
 #define STREFLOP_LDMXCSR(cw) do { asm volatile ("ldmxcsr %0" : : "m" (cw) ); } while (0)
-#endif
 
 static void EnableMXCSRFlag(int flag, bool enable, const char *name) {
 	int sse_mode;
@@ -199,11 +161,7 @@ Which SIMD implementation idSIMD picks. This used to ask SDL_HasMMX / HasSSE /
 HasSSE2 / HasAltiVec; step 5 took SDL out and the answer comes off cpuid, which
 this file already reads for DAZ and SSE3.
 
-Two flags are gone rather than moved. CPUID_3DNOW went first - SDL3 dropped the
-detection because no CPU AMD still sells has 3DNow!. CPUID_ALTIVEC goes here:
-it is PowerPC's, and neither architecture this port builds for is PowerPC. Both
-still exist in sys_public.h and Simd.cpp still tests them, so nothing has to
-change if a PowerPC ever comes back - it would just have to set them.
+There is no 3DNow! or AltiVec flag any more: idSIMD lost both implementations.
 ================
 */
 int Sys_GetProcessorId( void ) {
@@ -231,15 +189,4 @@ int Sys_GetProcessorId( void ) {
 #endif
 
 	return flags;
-}
-
-/*
-===============
-Sys_FPU_SetPrecision
-===============
-*/
-void Sys_FPU_SetPrecision() {
-#if defined(_MSC_VER) && defined(_M_IX86)
-	_controlfp(_PC_64, _MCW_PC);
-#endif
 }

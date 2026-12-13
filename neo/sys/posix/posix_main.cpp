@@ -263,7 +263,7 @@ int Sys_GetSystemRam( void ) {
 // D3_CpuPause() abstracts a CPU pause instruction, to make busy waits a bit less power-hungry
 // (code taken from Yamagi Quake II)
 #if defined(__GNUC__)
-  #if (__i386 || __x86_64__)
+  #if defined(__x86_64__)
     #define D3_CpuPause() asm volatile("pause")
   #elif defined(__aarch64__) || (defined(__ARM_ARCH) && __ARM_ARCH >= 7) || defined(__ARM_ARCH_6K__)
     #define D3_CpuPause() asm volatile("yield")
