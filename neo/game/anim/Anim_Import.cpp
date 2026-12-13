@@ -28,7 +28,7 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "sys/platform.h"
 #include "framework/Licensee.h"
-#include "MayaImport/maya_main.h"
+#include "framework/FileSystem.h"
 
 #include "gamesys/SysCvar.h"
 #include "Game_local.h"
@@ -40,6 +40,11 @@ If you have questions concerning this license or the applicable additional terms
 	Maya conversion functions
 
 ***********************************************************************/
+
+// the interface of the MayaImport export DLL (its source is no longer in the tree)
+typedef bool ( *exporterDLLEntry_t )( int version, idCommon *common, idSys *sys );
+typedef const char *( *exporterInterface_t )( const char *ospath, const char *commandline );
+typedef void ( *exporterShutdown_t )( void );
 
 static idStr				Maya_Error;
 
@@ -89,24 +94,6 @@ Determines if Maya is installed on the user's machine
 bool idModelExport::CheckMayaInstall( void ) {
 #ifndef _WIN32
 	return false;
-#elif 0
-	HKEY	hKey;
-	long	lres, lType;
-
-	lres = RegOpenKey( HKEY_LOCAL_MACHINE, "SOFTWARE\\Alias|Wavefront\\Maya\\4.5\\Setup\\InstallPath", &hKey );
-
-	if ( lres != ERROR_SUCCESS ) {
-		return false;
-	}
-
-	lres = RegQueryValueEx( hKey, "MAYA_INSTALL_LOCATION", NULL, (unsigned long*)&lType, (unsigned char*)NULL, (unsigned long*)NULL );
-
-	RegCloseKey( hKey );
-
-	if ( lres != ERROR_SUCCESS ) {
-		return false;
-	}
-	return true;
 #else
 	HKEY	hKey;
 	long	lres;
