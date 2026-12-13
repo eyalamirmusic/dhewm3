@@ -196,24 +196,10 @@ This can be configured with the following CVars:
    standard places (like next to the executable). Especially useful for developing/debugging mod DLLs
    (you can just set `fs_gameDllPath` to the build dir, no need to copy the DLL/.so/.dylib)
 
-The sound cvars below are named after OpenAL, but only `s_alHRTF` and `s_alOutputLimiter`
-are OpenAL-only: they apply only to the OpenAL sound backend
-(`-DDHEWM3_SOUND_BACKEND=OpenAL`) and do nothing with the default MakeASound backend.
-`s_alReverbGain` and `s_scaleDownAndClamp` apply to both.
-
-- `s_alReverbGain` reduce strength of the (EAX-like) reverb effects - OpenAL's EFX reverb, or
-  the MakeASound backend's software EAX reverb - `0.0` - `1.0` (default `0.5`)
-- `s_alHRTF` (OpenAL backend only) Enable [HRTF](https://en.wikipedia.org/w/index.php?title=Head-related_transfer_function)
-   for better surround sound with stereo **headphones**. `0`: Disable, `1`: Enable, `-1`: Let OpenAL decide (default).  
-   *Note* that OpenAL may automatically enable HRTF when it detects headphones, and it can happen that
-   it detects regular stereo speakers as headphones (when they're plugged into a jack that's somehow
-   labeled as headphone jack) - in that case you'll want to explicitly disable it.
-   The *Audio Options* tab of the [dhewm3 Settings Menu](#dhewm3-settings-menu) shows OpenAL Info,
-   including the current HRTF state (if supported by your OpenAL version).
-- `s_alOutputLimiter` (OpenAL backend only) Configure OpenAL's output-limiter which temporarily reduces the overall volume
-  when too many too loud sounds play at once, to avoid issues like clipping. `0`: Disable, `1`: Enable, `-1`: Let OpenAL decide (default)
-- `s_scaleDownAndClamp` Clamp and reduce volume of all sounds to prevent clipping (or, with the
-  OpenAL backend, temporary downscaling by OpenAL's output limiter) (default `1`)
+- `s_alReverbGain` reduce strength of the (EAX-like) reverb effects, played by the software
+  mixer's EAX reverb - `0.0` - `1.0` (default `0.5`). The name is from the OpenAL backend,
+  which is gone.
+- `s_scaleDownAndClamp` Clamp and reduce volume of all sounds to prevent clipping (default `1`)
 
 - `imgui_scale` Factor to scale ImGui menus by (especially relevant for HighDPI displays).
   Should be a positive factor like `1.5` or `2`; or `-1` (the default) to let dhewm3 automatically
