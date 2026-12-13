@@ -151,10 +151,15 @@
   }
   #toast.hidden { display: none; }
   #toast.info { background: rgba(30, 30, 30, 0.9); border: 1px solid #444; }
-  #fullscreen {
+  #pageButtons {
     position: fixed;
     right: 10px;
     bottom: 10px;
+    display: flex;
+    gap: 6px;
+    z-index: 15;
+  }
+  #pageButtons button {
     padding: 4px 10px;
     font: inherit;
     font-size: 12px;
@@ -163,9 +168,8 @@
     border: 1px solid #444;
     border-radius: 4px;
     cursor: pointer;
-    z-index: 15;
   }
-  #fullscreen.hidden { display: none; }
+  #pageButtons button.hidden { display: none; }
 </style>
 </head>
 <body>
@@ -238,7 +242,11 @@
   </div>
 </div>
 <div id="toast" class="hidden"></div>
-<button id="fullscreen" class="hidden" type="button">Full screen</button>
+<div id="pageButtons">
+  <!-- The on-screen touch controls: Auto / On / Off (in_touchControls, touch.js). -->
+  <button id="touchMode" class="hidden" type="button">Touch: Auto</button>
+  <button id="fullscreen" class="hidden" type="button">Full screen</button>
+</div>
 <!-- The choice between the demo and the player's own Doom 3, made before the engine runs. -->
 <script src="GameData.js"></script>
 <script>
@@ -255,6 +263,7 @@
     const play = $('play');
     const toast = $('toast');
     const fullscreen = $('fullscreen');
+    const touchMode = $('touchMode');
 
     const megabytes = bytes => (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 
@@ -421,6 +430,7 @@
         overlay.classList.remove('clickable');
         play.classList.add('hidden');
         fullscreen.classList.remove('hidden');
+        touchMode.classList.remove('hidden');
         resumeAudio();
         canvas.focus();
         takeLock();
@@ -479,6 +489,43 @@
         canvas.focus();
     });
 
+    // ---- the touch controls: Auto / On / Off --------------------------------
+    // The engine's in_touchControls (-1 auto, 0 off, 1 on; neo/sys/eacp/Input.cpp),
+    // which decides whether touch.js shows its controls. Auto is eacp's
+    // Graphics::primaryPointerIsTouch(): a coarse primary pointer, so a phone or
+    // a tablet. A click goes Auto -> On -> Off -> Auto and sets the cvar, which
+    // dhewm.cfg keeps with the other settings (and "delete all stored data"
+    // deletes). The label is read back from the engine once a frame, so a change
+    // from the Quick Start panel or the console shows here at once.
+    const touchModes = {[-1]: 'Auto', 0: 'Off', 1: 'On'};
+    const touchNext = {[-1]: 1, 1: 0, 0: -1};
+    const touchEngine = name => {
+        const fn = globalThis.Module && globalThis.Module['_dhewm3_touch_' + name];
+        return typeof fn === 'function' ? fn : null;
+    };
+    const touchModeNow = () => {
+        const get = touchEngine('controls_mode');
+        try { return get ? get() : -1; } catch (e) { return -1; }
+    };
+    let touchShown = null;
+    const showTouchMode = () => {
+        requestAnimationFrame(showTouchMode);
+        const mode = touchModeNow();
+        if (mode === touchShown) return;
+        touchShown = mode;
+        touchMode.textContent = 'Touch: ' + (touchModes[mode] || 'Auto');
+        touchMode.title = 'On-screen touch controls: ' + (touchModes[mode] || 'Auto') +
+            '. Auto shows them on a phone or tablet. Click for ' + touchModes[touchNext[mode] ?? 1] + '.';
+    };
+    requestAnimationFrame(showTouchMode);
+    touchMode.addEventListener('click', () => {
+        const set = touchEngine('set_controls_mode');
+        if (set) {
+            try { set(touchNext[touchModeNow()] ?? -1); } catch (e) {}
+        }
+        canvas.focus();
+    });
+
     // ---- what the engine reports --------------------------------------------
     const exited = code => {
         if (stopped) return;
@@ -497,6 +544,11 @@
 
     const params = new URLSearchParams(location.search);
     const args = params.getAll('arg');
+
+    // ?touch=1, 0 or auto: the touch controls' setting (the Touch button's),
+    // set after dhewm.cfg is read and so kept from then on.
+    const touchParam = {'1': '1', 'on': '1', '0': '0', 'off': '0', 'auto': '-1'}[params.get('touch')];
+    if (touchParam !== undefined) args.push('+set', 'in_touchControls', touchParam);
     let demoStored = false;
 
     // ---- a lost GPU device: one restart with the Low preset ----------------
@@ -742,7 +794,8 @@
     load().catch(error => stop('Could not load the engine', String(error && error.message || error)));
 })();
 </script>
-<!-- On-screen touch controls, on phones and tablets only (?touch=1 forces them on). -->
+<!-- On-screen touch controls: by default on phones and tablets only (the engine's
+     in_touchControls, which the Touch button, the Quick Start panel and ?touch=1/0/auto set). -->
 <script src="touch.js"></script>
 </body>
 </html>

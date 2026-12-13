@@ -25,6 +25,7 @@ browser page (only by devtools, while they are open and paused in a debugger).
 #include "framework/KeyInput.h"
 #include "framework/Session_local.h"
 #include "sys/sys_imgui.h"
+#include "sys/eacp/Touch.h"
 
 #include "framework/QuickStart.h"
 
@@ -267,6 +268,7 @@ void Draw()
 		ImGui::Separator();
 		ImGui::Spacing();
 		DrawGameDataRow();
+		DrawTouchControlsRow();
 	}
 	wasFocused = ImGui::IsWindowFocused( ImGuiFocusedFlags_AnyWindow );
 	ImGui::End();
@@ -317,10 +319,54 @@ void DrawGameDataRow()
 	}
 }
 
+void DrawTouchControlsRow()
+{
+	// in_touchControls (sys/eacp/Input.cpp), the same setting as the web page's
+	// Touch button: read every frame, so a change made there, here or in the
+	// console shows on both at once, and the controls follow it the next frame.
+	//
+	// On every platform, decided at run time: where nothing draws on-screen
+	// controls (a desktop app: no host has attached, sys/eacp/Touch.h) the row
+	// is still shown, so the setting is not a mystery, but greyed out and saying
+	// why - On would have nothing to show there.
+	const bool hostPresent = dhewm3_touch_host_present() != 0;
+
+	const struct {
+		const char* label;
+		int mode;
+	} choices[] = {
+		{ "Auto", DHEWM3_TOUCH_CONTROLS_AUTO },
+		{ "On", DHEWM3_TOUCH_CONTROLS_ON },
+		{ "Off", DHEWM3_TOUCH_CONTROLS_OFF },
+	};
+
+	const int current = dhewm3_touch_controls_mode();
+
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted( "Touch controls:" );
+	ImGui::BeginDisabled( !hostPresent );
+	for ( const auto& choice : choices ) {
+		ImGui::SameLine();
+		if ( ImGui::RadioButton( choice.label, current == choice.mode ) && current != choice.mode ) {
+			dhewm3_touch_set_controls_mode( choice.mode );
+		}
+	}
+	ImGui::EndDisabled();
+	if ( !hostPresent ) {
+		ImGui::SameLine();
+		ImGui::TextDisabled( "(none on this platform)" );
+	} else if ( current == DHEWM3_TOUCH_CONTROLS_AUTO ) {
+		ImGui::SameLine();
+		ImGui::TextDisabled( "(%s on this device)",
+			( dhewm3_touch_state() & DHEWM3_TOUCH_STATE_WANTED ) != 0 ? "shown" : "hidden" );
+	}
+}
+
 #else // IMGUI_DISABLE
 
 void Draw() {}
 void DrawGameDataRow() {}
+void DrawTouchControlsRow() {}
 
 #endif
 

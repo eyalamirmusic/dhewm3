@@ -1,11 +1,16 @@
 // On-screen touch controls for phones and tablets (sys/web/touch.js, copied
 // beside index.html by the build and loaded by it).
 //
-// Shown only on a device whose primary pointer is a finger - (pointer: coarse)
-// with touch points - and never on a desktop with a mouse; ?touch=1 forces them
-// on (with a mouse they work too, which is how to try them on a desktop) and
-// ?touch=0 off. ?touchLook=<number> scales the look speed (default 2.5 engine
-// mouse units per CSS pixel, before the engine's own `sensitivity`).
+// Whether they are shown is the engine's call, read here once a frame
+// (dhewm3_touch_state's bit 16): its in_touchControls setting, Auto by default,
+// which is eacp's Graphics::primaryPointerIsTouch() - in a browser, a coarse
+// primary pointer, so a phone or a tablet and never a desktop, touch screen or
+// not. On and Off override it, and are remembered in dhewm.cfg: the page's
+// Touch button (index.html), the Quick Start panel, `in_touchControls 1` in the
+// console, or ?touch=1 / ?touch=0 / ?touch=auto in the address. With a mouse
+// they work too, which is how to try them on a desktop. ?touchLook=<number>
+// scales the look speed (default 2.5 engine mouse units per CSS pixel, before
+// the engine's own `sensitivity`).
 //
 // Everything reaches the engine through the functions sys/eacp/Input.cpp
 // exports for this (dhewm3_touch_*), straight into its event queue: a phone
@@ -26,14 +31,6 @@
     'use strict';
 
     const params = new URLSearchParams(location.search);
-    const forced = params.get('touch');
-    const touchPrimary = () =>
-        matchMedia('(pointer: coarse)').matches &&
-        (navigator.maxTouchPoints > 0 || 'ontouchstart' in window);
-
-    if (forced === '0' || (forced !== '1' && !touchPrimary()))
-        return;
-
     const lookScale = Number(params.get('touchLook')) || 2.5;
     const stickRadius = 64;      // CSS pixels from the centre to full speed
     const stickDeadZone = 0.12;  // of stickRadius
@@ -47,15 +44,24 @@
 
     // ---- the page --------------------------------------------------------
     // viewport-fit=cover so env(safe-area-inset-*) reports the notch, and no
-    // zooming: a double tap or a pinch is a game input here.
+    // zooming: a double tap or a pinch is a game input here. Once the controls
+    // are first wanted, and kept from then on.
     const viewport = document.querySelector('meta[name="viewport"]');
-    if (viewport)
+    let viewportSet = false;
+    const setViewport = () => {
+        if (viewportSet || !viewport) return;
+        viewportSet = true;
         viewport.content = 'width=device-width, initial-scale=1, maximum-scale=1, ' +
                            'user-scalable=no, viewport-fit=cover';
+    };
 
+    // While the controls are wanted the page's own full-screen button goes
+    // (they have theirs), and while their gameplay buttons are up the Touch
+    // button goes too: it sits where the fire button does.
     const style = document.createElement('style');
     style.textContent = `
       body.touch-controls #fullscreen { display: none; }
+      body.touch-playing #touchMode { display: none; }
       #touch {
         position: fixed; inset: 0; z-index: 5;
         touch-action: none; user-select: none; -webkit-user-select: none;
@@ -132,7 +138,6 @@
       <button type="button" class="full small" data-fullscreen="1">Full</button>
       <div class="rotate">Turn the device sideways to play</div>`;
     document.body.appendChild(root);
-    document.body.classList.add('touch-controls');
 
     const $ = selector => root.querySelector(selector);
     const stick = $('.stick');
@@ -185,11 +190,13 @@
     };
 
     // The click on index.html's overlay that starts the game is a user
-    // gesture, so it can take the page full screen and turn it sideways too.
+    // gesture, so it can take the page full screen and turn it sideways too -
+    // where the controls are wanted (before dhewm.cfg is read, that is Auto).
     if (overlay)
         overlay.addEventListener('click', () => {
             const play = document.getElementById('play');
-            if (play && !play.classList.contains('hidden')) enterFullscreen();
+            if (play && !play.classList.contains('hidden') && (call('state') & 16) !== 0)
+                enterFullscreen();
         }, true);
 
     // ---- the fingers -------------------------------------------------------
@@ -365,6 +372,7 @@
         padInUse = inUse;
         if (inUse) releaseAll();
         root.classList.toggle('gamepad', inUse);
+        markPlaying();
     };
     const padActive = () => {
         if (typeof navigator.getGamepads !== 'function') return false;
@@ -380,23 +388,48 @@
 
     // ---- what the engine is showing ----------------------------------------
     // Polled once a frame: bits from dhewm3_touch_state - 1 takes input, 2 in
-    // game, 4 a menu, 8 the console.
+    // game, 4 a menu, 8 the console, 16 the controls are wanted at all
+    // (in_touchControls, which the page's Touch button and the Quick Start
+    // panel change while the game runs).
+    let wanted = null;
     let shown = null;
     let inGame = null;
+
+    // Whether the gameplay buttons are on screen, for the page's Touch button.
+    const markPlaying = () =>
+        document.body.classList.toggle('touch-playing', !!shown && !!inGame && !padInUse);
+
+    // The engine learns from this that the page draws controls (the Quick
+    // Start panel says when a platform has none), once its exports are there.
+    let attached = false;
+
     const update = () => {
         requestAnimationFrame(update);
 
-        if (!padInUse && padActive()) usePad(true);
+        if (!attached && engine('host_attached')) {
+            attached = true;
+            call('host_attached');
+        }
 
         const state = engine('state') ? call('state') : 0;
+        const want = (state & 16) !== 0;
+        if (want !== wanted) {
+            wanted = want;
+            document.body.classList.toggle('touch-controls', want);
+            if (want) setViewport();
+        }
+
+        if (want && !padInUse && padActive()) usePad(true);
+
         const started = overlay ? overlay.classList.contains('hidden') : true;
-        const show = started && (state & 1) !== 0;
+        const show = started && want && (state & 1) !== 0;
 
         if (show !== shown) {
             shown = show;
             root.classList.toggle('hidden', !show);
             if (!show) releaseAll();
             else restStick();
+            markPlaying();
         }
         if (!show) return;
 
@@ -405,6 +438,7 @@
             inGame = game;
             releaseAll();
             root.classList.toggle('menu-mode', !game);
+            markPlaying();
         }
     };
     requestAnimationFrame(update);

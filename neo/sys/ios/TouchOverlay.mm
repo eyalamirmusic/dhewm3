@@ -481,12 +481,14 @@ struct Finger
 }
 
 // touch.js's update(): bits from dhewm3_touch_state - 1 takes input, 2 in
-// game, 4 a menu, 8 the console. Shown while the engine takes input; the
-// gameplay controls only in game, which is relative-mouse mode with no menu
-// and no console down.
+// game, 4 a menu, 8 the console, 16 wanted. Shown while the engine takes input
+// and in_touchControls wants them (by default always here: an iPhone's or an
+// iPad's primary pointer is a finger); the gameplay controls only in game,
+// which is relative-mouse mode with no menu and no console down.
 - (void)updateWithState:(int)state
 {
-    const BOOL show = (state & DHEWM3_TOUCH_STATE_INPUT) != 0;
+    const BOOL show = (state & DHEWM3_TOUCH_STATE_INPUT) != 0
+                      && (state & DHEWM3_TOUCH_STATE_WANTED) != 0;
 
     if (!haveState || show != shown)
     {
@@ -632,6 +634,9 @@ void attachTouchOverlay(eacp::GPU::GPUView& view)
 
     overlay = [[D3TouchOverlay alloc] initWithFrame:host.bounds];
     [host addSubview:overlay];
+
+    // This platform has on-screen controls; in_touchControls says when.
+    dhewm3_touch_host_attached();
 }
 
 void frame()

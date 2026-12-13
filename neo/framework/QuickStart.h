@@ -52,6 +52,13 @@ void Start();
 // tab. Inside an ImGui window, while ImGui is drawing.
 void DrawGameDataRow();
 
+// The "Touch controls: (o) Auto ( ) On ( ) Off" row: in_touchControls, the
+// on-screen controls' setting (sys/eacp/Touch.h), also the web page's Touch
+// button. On every platform; greyed out with "(none on this platform)" where
+// nothing draws on-screen controls (a desktop app), decided at run time.
+// Inside an ImGui window, while ImGui is drawing.
+void DrawTouchControlsRow();
+
 } // namespace QuickStart
 
 #endif // NEO_FRAMEWORK_QUICKSTART_H_

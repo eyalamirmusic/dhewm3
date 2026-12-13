@@ -127,6 +127,16 @@ This can be configured with the following CVars:
 - `in_kbd` allows you to set your keyboard layout so the console key works better.
   `auto` (the default) detects it from the current layout.
 - `in_tty` tab completion and history for input from the **terminal** (on Unix-likes, like Linux, macOS, BSD, ...)
+- `in_touchControls` whether the on-screen touch controls are shown, decided at run time:
+  `-1` (the default) **Auto**, where the device's primary pointer is a finger (eacp's
+  `Graphics::primaryPointerIsTouch()`: always on iOS; in a browser a coarse primary pointer,
+  so a phone or a tablet and never a desktop, touch screen or not), `0` **Off**, `1` **On**
+  (on a desktop browser they work with the mouse). Archived like any other setting. The
+  web page's *Touch* button (next to *Full screen*), the Quick Start panel (F8) and
+  `?touch=1`, `?touch=0` or `?touch=auto` in the page's address set it too, and it takes
+  effect at once. The cvar exists on every platform, but only the web build and iOS draw
+  on-screen controls; in the desktop apps it has nothing to show, and the Quick Start
+  panel's row is greyed out, saying so.
 
 - `r_fullscreenDesktop` configures fullscreen windows (when `r_fullscreen` is `1`).  
   `0`: "real"/"exclusive" fullscreen mode, might switch screen resolution  

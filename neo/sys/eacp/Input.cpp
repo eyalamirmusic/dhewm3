@@ -24,6 +24,7 @@ arrive as callbacks and want the same treatment.
 #include "View.h"
 
 #include <eacp/Graphics/Input/GameInput.h>
+#include <eacp/Graphics/Window/Display.h>
 #include <eacp/Graphics/Window/Window.h>
 
 #include <bitset>
@@ -39,7 +40,7 @@ arrive as callbacks and want the same treatment.
 
 // The touch controls' entry points are exported to the page's JavaScript on the
 // web; on iOS they are called from C++ (sys/ios/TouchOverlay.mm) and need no
-// marker.
+// marker, and on a desktop they are compiled but nothing calls them.
 #ifndef EMSCRIPTEN_KEEPALIVE
 #define EMSCRIPTEN_KEEPALIVE
 #endif
@@ -174,9 +175,9 @@ idList<MousePoll> mousePolls;
 // with keyOwners, to decide which feed a press or a release is taken from.
 bool buttonStates[K_LAST_KEY] = {};
 
-// The two producers (Input.h): the view's callbacks, and GameInput - plus, on
-// the web and iOS, the on-screen touch controls (sys/web/touch.js,
-// sys/ios/TouchOverlay.mm), which press
+// The two producers (Input.h): the view's callbacks, and GameInput - plus,
+// where a host draws them (the web and iOS), the on-screen touch controls
+// (sys/web/touch.js, sys/ios/TouchOverlay.mm), which press
 // what they press whatever the mode, because they are only shown in the mode
 // they belong to. GameInput's gamepads are a feed of their own for the same
 // reason: a pad is the same pad in a menu and in game, and nothing else
@@ -2474,7 +2475,6 @@ void Sys_SetRumble(int, int, int)
 {
 }
 
-#if DHEWM3_TOUCH_CONTROLS
 /*
 ================================================================================
 
@@ -2483,7 +2483,9 @@ void Sys_SetRumble(int, int, int)
     sys/web/touch.js draws a stick, a look area and buttons over the canvas on
     phones and tablets, and calls these; on iOS sys/ios/TouchOverlay.mm is the
     same controls as a native view over the game's, calling the same functions
-    (declared in Touch.h). A browser on a phone has no pointer
+    (declared in Touch.h). Compiled on every platform: a desktop app simply has
+    no host calling them, and whether a host shows its controls is decided at
+    run time (in_touchControls, below). A browser on a phone has no pointer
     lock and nothing for GameInput to read, and touches synthesized into mouse
     and key events would have to get past both feeds' rules - so the controls
     reach the queue directly, as a third feed with the same ownership rule:
@@ -2497,8 +2499,53 @@ void Sys_SetRumble(int, int, int)
 ================================================================================
 */
 
+// Whether the controls are on screen: -1 (the default) where eacp says the
+// primary pointer is a finger (Graphics::primaryPointerIsTouch: always on iOS,
+// a coarse primary pointer in a browser - a phone or a tablet, never a desktop,
+// touch screen or not), 0 never, 1 always (on a desktop browser they work with
+// the mouse). Both hosts poll it once a frame (DHEWM3_TOUCH_STATE_WANTED), so a
+// change shows at once; the web page's Touch button and the Quick Start panel
+// set it, and ?touch=0/1/auto on the page does through +set. It exists on every
+// platform; where no host draws controls (a desktop app) it has nothing to
+// show, and the Quick Start panel says so rather than pretend.
+static idCVar in_touchControls("in_touchControls",
+                               "-1",
+                               CVAR_SYSTEM | CVAR_ARCHIVE | CVAR_NOCHEAT | CVAR_INTEGER,
+                               "on-screen touch controls: -1 auto (on a device worked by a "
+                               "finger), 0 off, 1 on",
+                               idCmdSystem::ArgCompletion_Integer<-1, 1>);
+
 namespace
 {
+// Whether a host that draws the controls has said it is there (touch.js on the
+// web, TouchOverlay.mm on iOS). Nothing does in a desktop app.
+bool touchHostAttached = false;
+
+// in_touchControls, read as auto until the engine is up: the cvar is 0 before
+// the cvar system has read it in, and dhewm.cfg has not been read either.
+int touchControlsMode()
+{
+    if (!dhewm3::Input::engineWantsInput())
+        return DHEWM3_TOUCH_CONTROLS_AUTO;
+
+    const auto mode = in_touchControls.GetInteger();
+
+    if (mode == DHEWM3_TOUCH_CONTROLS_OFF || mode == DHEWM3_TOUCH_CONTROLS_ON)
+        return mode;
+
+    return DHEWM3_TOUCH_CONTROLS_AUTO;
+}
+
+bool touchControlsWanted()
+{
+    const auto mode = touchControlsMode();
+
+    if (mode == DHEWM3_TOUCH_CONTROLS_AUTO)
+        return eacp::Graphics::primaryPointerIsTouch();
+
+    return mode == DHEWM3_TOUCH_CONTROLS_ON;
+}
+
 // -1..1 each way, y pointing down (up is forward, as on a gamepad). Reported to
 // idUsercmdGen once the stick has been touched; never before, so a page that
 // shows no controls feeds the engine nothing new.
@@ -2640,15 +2687,31 @@ void bindTouchStick()
 
 extern "C" {
 
+// A host that draws the controls: once, before it first asks for the state.
+EMSCRIPTEN_KEEPALIVE void dhewm3_touch_host_attached()
+{
+    touchHostAttached = true;
+}
+
+// Whether this platform has on-screen controls at all, for the Quick Start
+// panel: a host has attached.
+EMSCRIPTEN_KEEPALIVE int dhewm3_touch_host_present()
+{
+    return touchHostAttached ? 1 : 0;
+}
+
 // What the page needs to know to show the right controls, as bits: 1 the
 // engine takes input, 2 the player is in game (relative mouse: the world, a
-// GUI in it, or the PDA), 4 a menu is open, 8 the console is down.
+// GUI in it, or the PDA), 4 a menu is open, 8 the console is down, 16 the
+// controls are wanted at all (in_touchControls; with or without input).
 EMSCRIPTEN_KEEPALIVE int dhewm3_touch_state()
 {
-    if (!dhewm3::Input::engineWantsInput())
-        return 0;
+    const auto wanted = touchControlsWanted() ? DHEWM3_TOUCH_STATE_WANTED : 0;
 
-    auto state = 1;
+    if (!dhewm3::Input::engineWantsInput())
+        return wanted;
+
+    auto state = 1 | wanted;
 
     if (inRelativeMouseMode)
         state |= 2;
@@ -2658,6 +2721,25 @@ EMSCRIPTEN_KEEPALIVE int dhewm3_touch_state()
         state |= 8;
 
     return state;
+}
+
+// in_touchControls, for the web page's Touch button and the Quick Start
+// panel: -1 auto, 0 off, 1 on (-1 until the engine is up). Setting it is
+// archived like any other setting, so dhewm.cfg remembers it.
+EMSCRIPTEN_KEEPALIVE int dhewm3_touch_controls_mode()
+{
+    return touchControlsMode();
+}
+
+EMSCRIPTEN_KEEPALIVE void dhewm3_touch_set_controls_mode(int mode)
+{
+    if (!dhewm3::Input::engineWantsInput())
+        return;
+
+    if (mode != DHEWM3_TOUCH_CONTROLS_OFF && mode != DHEWM3_TOUCH_CONTROLS_ON)
+        mode = DHEWM3_TOUCH_CONTROLS_AUTO;
+
+    in_touchControls.SetInteger(mode);
 }
 
 // One of touchBindings, pressed or released.
@@ -2762,7 +2844,6 @@ EMSCRIPTEN_KEEPALIVE void dhewm3_touch_pointer(float x, float y, int phase)
 }
 
 } // extern "C"
-#endif
 
 /*
 ================================================================================
@@ -2782,10 +2863,8 @@ namespace
 // after), or once the touch stick has been used.
 bool axesReported()
 {
-#if DHEWM3_TOUCH_CONTROLS
     if (touchStickUsed)
         return true;
-#endif
 
     return reportPadAxes;
 }
@@ -2794,7 +2873,6 @@ bool axesReported()
 // otherwise; the rest are the pads'.
 float reportedAxis(int axis)
 {
-#if DHEWM3_TOUCH_CONTROLS
     const auto touchPushed = touchStickUsed && (touchStickX != 0.0f || touchStickY != 0.0f);
 
     if (touchPushed && axis == AXIS_LEFT_X)
@@ -2802,7 +2880,6 @@ float reportedAxis(int axis)
 
     if (touchPushed && axis == AXIS_LEFT_Y)
         return touchStickY;
-#endif
 
     return padAxes[axis];
 }

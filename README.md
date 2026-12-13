@@ -302,7 +302,12 @@ is single-threaded, with no sockets and no dynamic libraries: the game code is l
 into the executable, and only the base game is built (no Resurrection of Evil). It
 plays the free Doom 3 demo, streamed into the page when it
 starts; the config, the savegames and the demo data are kept in the browser (IndexedDB)
-between visits. On phones and tablets the page draws on-screen touch controls.
+between visits. On phones and tablets the page draws on-screen touch controls: by
+default wherever eacp's `Graphics::primaryPointerIsTouch()` says the primary pointer is a
+finger, and always or never with the *Touch: Auto / On / Off* button next to *Full
+screen*, the same row in the Quick Start panel, or `in_touchControls` (see
+[Configuration.md](./Configuration.md)). The choice is kept with the other settings, and
+*delete all stored data* resets it to Auto.
 
 On a desktop browser it can also play the full game from your own copy: the first visit
 asks, and **Use my Doom 3 files...** takes the Doom 3 folder, or its nine
