@@ -2,7 +2,7 @@
 ===========================================================================
 
 dhewm 3 on eacp - what macOS and iOS answer that eacp has no word for: the
-machine's memory, its age, and the bundle's localized key names.
+machine's memory and the bundle's localized key names.
 
 Everything else that used to be here and in sys/osx/macosx_misc.mm and
 sys/ios/ios_main.mm - the paths, the clipboard, opening a URL - is written
@@ -29,24 +29,6 @@ int Sys_GetSystemRam( void ) {
 		return (int)(memsize / (1024*1024));
 
 	return 1024;
-}
-
-/*
-================
-OSX_GetCPUIdentification
-
-Com_ExecMachineSpec_f asks this one question of it: whether the machine is old
-enough that stencil shadows should default off. DOOMController.mm answered with
-Gestalt(gestaltNativeCPUtype), whose entire purpose is to tell a PowerPC G4
-from a G5 - the answer has been "not old" on every Mac since 2005, and this
-build needs Metal, so it is "not old" by construction, on iOS too.
-================
-*/
-bool OSX_GetCPUIdentification( int& cpuId, bool& oldArchitecture )
-{
-	cpuId = 0;
-	oldArchitecture = false;
-	return true;
 }
 
 /*
