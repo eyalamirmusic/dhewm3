@@ -29,7 +29,7 @@ If you have questions concerning this license or the applicable additional terms
 /*
 ===============================================================================
 
-	The software mixer backend (DHEWM3_SOUND_BACKEND=MakeASound).
+	The software mixer, the sound backend (played through MakeASound).
 
 	This is Doom 3's own software mixing path brought back: idSoundWorldLocal
 	mixes every audible channel into 44.1 kHz blocks of MIXBUFFER_SAMPLES
@@ -68,10 +68,6 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "sound/snd_local.h"
 #include "sound/snd_output.h"
-
-#ifndef D3_SOUND_SOFTWARE_MIXER
-#error "snd_mixer.cpp is only built with DHEWM3_SOUND_BACKEND=MakeASound"
-#endif
 
 #ifdef __EMSCRIPTEN__
 // In a page the mixer runs once an animation frame on the page's own thread
@@ -362,7 +358,7 @@ void idSoundSystemLocal::ProcessReverb( float *mixBuffer, int numSpeakers ) {
 idSoundWorldLocal::UpdateListenerReverb
 
 Picks the reverb preset for the listener's area with the same lookup as the
-OpenAL backend: the area number, then the area name, then "default". As there,
+former OpenAL backend: the area number, then the area name, then "default". As there,
 an area without a match keeps the preset that was playing.
 ===================
 */
@@ -467,7 +463,7 @@ void idSoundWorldLocal::MixLoop( int current44kHz, int numSpeakers, float *final
 	float reverbSendGain = 0.0f;
 	if ( soundSystemLocal.reverbActive ) {
 		memset( soundSystemLocal.reverbBus, 0, sizeof( soundSystemLocal.reverbBus ) );
-		// the strength of the reverb, like the OpenAL backend's effect slot gain
+		// the strength of the reverb, like the former OpenAL backend's effect slot gain
 		reverbSendGain = idMath::ClampFloat( 0.0f, 1.0f, soundSystemLocal.s_alReverbGain.GetFloat() );
 	}
 
@@ -646,7 +642,7 @@ void idSoundWorldLocal::MixChannel( idSoundEmitterLocal *sound, idSoundChannel *
 		}
 	}
 
-	// the reverb send: like the OpenAL backend's auxiliary send, the channel's
+	// the reverb send: like the former OpenAL backend's auxiliary send, the channel's
 	// gain clamped to 1 (times the effect strength); not panned
 	float send = fadeOut ? 0.0f : Min( cv.volume, 1.0f ) * reverbSendGain;
 

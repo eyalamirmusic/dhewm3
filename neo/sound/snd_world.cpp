@@ -49,62 +49,10 @@ void idSoundWorldLocal::Init( idRenderWorld *renderWorld ) {
 	listenerArea = 0;
 	listenerAreaName = "Undefined";
 
-#ifdef D3_SOUND_SOFTWARE_MIXER
 	listenerEffect = NULL;
 	listenerEffectGeneration = -1;
 	listenerEffectArea = -2;
 	listenerEffectAreaName = "";
-#else
-	if (idSoundSystemLocal::useEFXReverb) {
-		if (!soundSystemLocal.alIsAuxiliaryEffectSlot(listenerSlot)) {
-			alGetError();
-
-			soundSystemLocal.alGenAuxiliaryEffectSlots(1, &listenerSlot);
-			ALuint e = alGetError();
-			if (e != AL_NO_ERROR) {
-				common->Warning("idSoundWorldLocal::Init: alGenAuxiliaryEffectSlots failed: 0x%x", e);
-				listenerSlot = AL_EFFECTSLOT_NULL;
-			}
-		}
-
-		if (!listenerAreFiltersInitialized) {
-			listenerAreFiltersInitialized = true;
-
-			alGetError();
-			soundSystemLocal.alGenFilters(2, listenerFilters);
-			ALuint e = alGetError();
-			if (e != AL_NO_ERROR) {
-				common->Warning("idSoundWorldLocal::Init: alGenFilters failed: 0x%x", e);
-				listenerFilters[0] = AL_FILTER_NULL;
-				listenerFilters[1] = AL_FILTER_NULL;
-			} else {
-				soundSystemLocal.alFilteri(listenerFilters[0], AL_FILTER_TYPE, AL_FILTER_LOWPASS);
-				// original EAX occusion value was -1150
-				// default OCCLUSIONLFRATIO is 0.25
-				// default OCCLUSIONDIRECTRATIO is 1.0
-
-				// pow(10.0, (-1150*0.25*1.0)/2000.0)
-				soundSystemLocal.alFilterf(listenerFilters[0], AL_LOWPASS_GAIN, 0.718208f);
-				// pow(10.0, (-1150*1.0)/2000.0)
-				soundSystemLocal.alFilterf(listenerFilters[0], AL_LOWPASS_GAINHF, 0.266073f);
-
-
-				soundSystemLocal.alFilteri(listenerFilters[1], AL_FILTER_TYPE, AL_FILTER_LOWPASS);
-				// original EAX occusion value was -1150
-				// default OCCLUSIONLFRATIO is 0.25
-				// default OCCLUSIONROOMRATIO is 1.5
-
-				// pow(10.0, (-1150*(0.25+1.5-1.0))/2000.0)
-				soundSystemLocal.alFilterf(listenerFilters[1], AL_LOWPASS_GAIN, 0.370467f);
-				// pow(10.0, (-1150*1.5)/2000.0)
-				soundSystemLocal.alFilterf(listenerFilters[1], AL_LOWPASS_GAINHF, 0.137246f);
-			}
-			// allow reducing the gain effect globally via s_alReverbGain CVar
-			listenerSlotReverbGain = soundSystemLocal.s_alReverbGain.GetFloat();
-			soundSystemLocal.alAuxiliaryEffectSlotf(listenerSlot, AL_EFFECTSLOT_GAIN, listenerSlotReverbGain);
-		}
-	}
-#endif
 
 	gameMsec = 0;
 	game44kHz = 0;
@@ -137,16 +85,9 @@ idSoundWorldLocal::idSoundWorldLocal
 ===============
 */
 idSoundWorldLocal::idSoundWorldLocal() {
-#ifdef D3_SOUND_SOFTWARE_MIXER
 	listenerEffect                = NULL;
 	listenerEffectGeneration      = -1;
 	listenerEffectArea            = -2;
-#else
-	listenerEffect                = 0;
-	listenerSlot                  = 0;
-	listenerAreFiltersInitialized = false;
-	listenerSlotReverbGain = 1.0f;
-#endif
 }
 
 /*
@@ -174,35 +115,12 @@ void idSoundWorldLocal::Shutdown() {
 
 	AVIClose();
 
-	// delete emitters before deletign the listenerSlot, so their sources aren't
-	// associated with the listenerSlot anymore
 	for ( i = 0; i < emitters.Num(); i++ ) {
 		if ( emitters[i] ) {
 			delete emitters[i];
 			emitters[i] = NULL;
 		}
 	}
-
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	if (idSoundSystemLocal::useEFXReverb) {
-		if (soundSystemLocal.alIsAuxiliaryEffectSlot(listenerSlot)) {
-			soundSystemLocal.alAuxiliaryEffectSloti(listenerSlot, AL_EFFECTSLOT_EFFECT, AL_EFFECTSLOT_NULL);
-			soundSystemLocal.alDeleteAuxiliaryEffectSlots(1, &listenerSlot);
-			listenerSlot = AL_EFFECTSLOT_NULL;
-		}
-
-		if (listenerAreFiltersInitialized) {
-			listenerAreFiltersInitialized = false;
-
-			if (listenerFilters[0] != AL_FILTER_NULL && listenerFilters[1] != AL_FILTER_NULL) {
-				soundSystemLocal.alDeleteFilters(2, listenerFilters);
-				listenerFilters[0] = AL_FILTER_NULL;
-				listenerFilters[1] = AL_FILTER_NULL;
-			}
-		}
-		listenerSlotReverbGain = 1.0f;
-	}
-#endif
 
 	localSound = NULL;
 }
@@ -497,130 +415,7 @@ float idSoundWorldLocal::CurrentShakeAmplitudeForPosition( const int time, const
 	return amp;
 }
 
-#ifndef D3_SOUND_SOFTWARE_MIXER	// the software mixer's MixLoop is in snd_mixer.cpp
-/*
-===================
-idSoundWorldLocal::MixLoop
-
-Sum all sound contributions into finalMixBuffer, an unclamped float buffer holding
-all output channels.  MIXBUFFER_SAMPLES samples will be created, with each sample consisting
-of 2 or 6 floats depending on numSpeakers.
-
-this is normally called from the sound thread, but also from the main thread
-for AVIdemo writing
-===================
-*/
-void idSoundWorldLocal::MixLoop( int current44kHz, int numSpeakers, float *finalMixBuffer ) {
-	int i, j;
-	idSoundEmitterLocal *sound;
-
-	// if noclip flying outside the world, leave silence
-	if ( listenerArea == -1 ) {
-		alListenerf( AL_GAIN, 0.0f );
-		return;
-	}
-
-	// update the listener position and orientation
-	ALfloat listenerPosition[3];
-
-	listenerPosition[0] = -listenerPos.y;
-	listenerPosition[1] =  listenerPos.z;
-	listenerPosition[2] = -listenerPos.x;
-
-	ALfloat listenerOrientation[6];
-
-	listenerOrientation[0] = -listenerAxis[0].y;
-	listenerOrientation[1] =  listenerAxis[0].z;
-	listenerOrientation[2] = -listenerAxis[0].x;
-
-	listenerOrientation[3] = -listenerAxis[2].y;
-	listenerOrientation[4] =  listenerAxis[2].z;
-	listenerOrientation[5] = -listenerAxis[2].x;
-
-	alListenerf( AL_GAIN, 1.0f );
-	alListenerfv( AL_POSITION, listenerPosition );
-	alListenerfv( AL_ORIENTATION, listenerOrientation );
-
-	if (idSoundSystemLocal::useEFXReverb && soundSystemLocal.efxloaded) {
-		ALuint effect = 0;
-		idStr s(listenerArea);
-
-		// allow reducing the gain effect globally via s_alReverbGain CVar
-		float gain = soundSystemLocal.s_alReverbGain.GetFloat();
-		if (listenerSlotReverbGain != gain) {
-			listenerSlotReverbGain = gain;
-			soundSystemLocal.alAuxiliaryEffectSlotf(listenerSlot, AL_EFFECTSLOT_GAIN, gain);
-		}
-
-		bool found = soundSystemLocal.EFXDatabase.FindEffect(s, &effect);
-		if (!found) {
-			s = listenerAreaName;
-			found = soundSystemLocal.EFXDatabase.FindEffect(s, &effect);
-		}
-		if (!found) {
-			s = "default";
-			found = soundSystemLocal.EFXDatabase.FindEffect(s, &effect);
-		}
-
-		// only update if change in settings
-		if (found && listenerEffect != effect) {
-			EFXprintf("Switching to EFX '%s' (#%u)\n", s.c_str(), effect);
-			listenerEffect = effect;
-			soundSystemLocal.alAuxiliaryEffectSloti(listenerSlot, AL_EFFECTSLOT_EFFECT, effect);
-		}
-	}
-
-	// debugging option to mute all but a single soundEmitter
-	if ( idSoundSystemLocal::s_singleEmitter.GetInteger() > 0 && idSoundSystemLocal::s_singleEmitter.GetInteger() < emitters.Num() ) {
-		sound = emitters[idSoundSystemLocal::s_singleEmitter.GetInteger()];
-
-		if ( sound && sound->playing ) {
-			// run through all the channels
-			for ( j = 0; j < SOUND_MAX_CHANNELS ; j++ ) {
-				idSoundChannel	*chan = &sound->channels[j];
-
-				// see if we have a sound triggered on this channel
-				if ( !chan->triggerState ) {
-					chan->ALStop();
-					continue;
-				}
-
-				AddChannelContribution( sound, chan, current44kHz, numSpeakers, finalMixBuffer );
-			}
-		}
-		return;
-	}
-
-	for ( i = 1; i < emitters.Num(); i++ ) {
-		sound = emitters[i];
-
-		if ( !sound ) {
-			continue;
-		}
-		// if no channels are active, do nothing
-		if ( !sound->playing ) {
-			continue;
-		}
-		// run through all the channels
-		for ( j = 0; j < SOUND_MAX_CHANNELS ; j++ ) {
-			idSoundChannel	*chan = &sound->channels[j];
-
-			// see if we have a sound triggered on this channel
-			if ( !chan->triggerState ) {
-				chan->ALStop();
-				continue;
-			}
-
-			AddChannelContribution( sound, chan, current44kHz, numSpeakers, finalMixBuffer );
-		}
-	}
-
-	// TODO port to OpenAL
-	if ( false && enviroSuitActive ) {
-		soundSystemLocal.DoEnviroSuit( finalMixBuffer, MIXBUFFER_SAMPLES, numSpeakers );
-	}
-}
-#endif // !D3_SOUND_SOFTWARE_MIXER
+// idSoundWorldLocal::MixLoop is in snd_mixer.cpp
 
 //==============================================================================
 
@@ -1399,14 +1194,6 @@ void idSoundWorldLocal::ReadFromSaveGame( idFile *savefile ) {
 
 			// make sure we start up the hardware voice if needed
 			chan->triggered = chan->triggerState;
-#ifndef D3_SOUND_SOFTWARE_MIXER
-			chan->openalStreamingOffset = currentSoundTime - chan->trigger44kHzTime;
-			// DG: round up openalStreamingOffset to multiple of 8, so it still has an even number
-			//  if we calculate "how many 11kHz stereo samples do we need to decode" and don't
-			//  run into a "I need one more sample apparently, so decode 0 stereo samples"
-			//  situation that could cause an endless loop.. (44kHz/11kHz = 4; *2 for stereo => 8)
-			chan->openalStreamingOffset = (chan->openalStreamingOffset+7) & ~7;
-#endif
 
 			// adjust the hardware fade time
 			if ( chan->channelFade.fadeStart44kHz != 0 ) {
@@ -1517,17 +1304,10 @@ void idSoundWorldLocal::Pause( void ) {
 		return;
 	}
 
+	// the mixer skips a paused world (idSoundWorldLocal::MixLoop in
+	// snd_mixer.cpp), and UnPause() shifts the channels' start times by the
+	// paused duration, so the channels themselves need nothing here
 	pause44kHz = soundSystemLocal.GetCurrent44kHzTime();
-
-	for ( int i = 0; i < emitters.Num(); i++ ) {
-		idSoundEmitterLocal * emitter = emitters[i];
-
-		// if no channels are active, do nothing
-		if ( emitter == NULL || !emitter->playing ) {
-			continue;
-		}
-		emitter->PauseAll();
-	}
 }
 
 /*
@@ -1547,16 +1327,6 @@ void idSoundWorldLocal::UnPause( void ) {
 	OffsetSoundTime( offset44kHz );
 
 	pause44kHz = -1;
-
-	for ( int i = 0; i < emitters.Num(); i++ ) {
-		idSoundEmitterLocal * emitter = emitters[i];
-
-		// if no channels are active, do nothing
-		if ( emitter == NULL || !emitter->playing ) {
-			continue;
-		}
-		emitter->UnPauseAll();
-	}
 }
 
 /*
@@ -1818,7 +1588,7 @@ bool idSoundWorldLocal::CalcChannelVolume( idSoundEmitterLocal *sound, idSoundCh
 	//     OpenAL just makes *everything* quiter or sth like that.
 	//     See also https://github.com/dhewm/dhewm3/issues/179
 	if( soundSystemLocal.s_scaleDownAndClamp.GetBool() ) {
-		// First clamp it to 1.0 - that's done anyway when setting AL_GAIN below,
+		// First clamp it to 1.0 - OpenAL's AL_GAIN used to do that anyway,
 		// for consistency it must be done before scaling, because many player-weapon
 		// sounds have a too high volume defined and only sound right (relative to
 		// other weapons) when clamped
@@ -1854,255 +1624,7 @@ bool idSoundWorldLocal::CalcChannelVolume( idSoundEmitterLocal *sound, idSoundCh
 	return true;
 }
 
-#ifndef D3_SOUND_SOFTWARE_MIXER	// the software mixer's is in snd_mixer.cpp
-/*
-===============
-idSoundWorldLocal::AddChannelContribution
-
-Adds the contribution of a single sound channel to finalMixBuffer
-this is called from the async thread
-
-Mixes MIXBUFFER_SAMPLES samples starting at current44kHz sample time into
-finalMixBuffer
-===============
-*/
-void idSoundWorldLocal::AddChannelContribution( idSoundEmitterLocal *sound, idSoundChannel *chan,
-				   int current44kHz, int numSpeakers, float *finalMixBuffer ) {
-	int j;
-
-	channelVolume_t cv;
-	if ( !CalcChannelVolume( sound, chan, current44kHz, cv ) ) {
-		return;
-	}
-
-	soundShaderParms_t *parms = &chan->parms;
-	idSoundSample *sample = cv.sample;
-	const idSoundShader *shader = chan->soundShader;
-	float maxd = cv.maxDistance;
-	float mind = cv.minDistance;
-	int  mask = shader->speakerMask;
-	bool omni = cv.omni;
-	bool looping = cv.looping;
-	bool global = cv.global;
-	float volume = cv.volume;
-	float spatialize = cv.spatialize;
-	idVec3 spatializedOriginInMeters = cv.originInMeters;
-
-	//
-	// fetch the sound from the cache as 44kHz, 16 bit samples
-	//
-	int offset = current44kHz - chan->trigger44kHzTime;
-	float inputSamples[MIXBUFFER_SAMPLES*2+16];
-	float *alignedInputSamples = (float *) ( ( ( (intptr_t)inputSamples ) + 15 ) & ~15 );
-
-	//
-	// allocate and initialize hardware source
-	//
-	if ( sound->removeStatus < REMOVE_STATUS_SAMPLEFINISHED ) {
-		if ( !alIsSource( chan->openalSource ) ) {
-			chan->openalSource = soundSystemLocal.AllocOpenALSource( chan, !chan->leadinSample->hardwareBuffer || !chan->soundShader->entries[0]->hardwareBuffer || looping, chan->leadinSample->objectInfo.nChannels == 2 );
-		}
-
-		if ( alIsSource( chan->openalSource ) ) {
-
-			// stop source if needed..
-			if ( chan->triggered ) {
-				alSourceStop( chan->openalSource );
-			}
-
-			// update source parameters
-			if ( global || omni ) {
-				alSourcei( chan->openalSource, AL_SOURCE_RELATIVE, AL_TRUE);
-				alSource3f( chan->openalSource, AL_POSITION, 0.0f, 0.0f, 0.0f );
-				alSourcef( chan->openalSource, AL_GAIN, ( volume ) < ( 1.0f ) ? ( volume ) : ( 1.0f ) );
-			} else {
-				alSourcei( chan->openalSource, AL_SOURCE_RELATIVE, AL_FALSE);
-				alSource3f( chan->openalSource, AL_POSITION, -spatializedOriginInMeters.y, spatializedOriginInMeters.z, -spatializedOriginInMeters.x );
-				alSourcef( chan->openalSource, AL_GAIN, ( volume ) < ( 1.0f ) ? ( volume ) : ( 1.0f ) );
-			}
-			// DG: looping sounds with a leadin can't just use a HW buffer and openal's AL_LOOPING
-			//     because we need to switch from leadin to the looped sound.. see https://github.com/dhewm/dhewm3/issues/291
-			bool haveLeadin = chan->soundShader->numLeadins > 0;
-			alSourcei( chan->openalSource, AL_LOOPING, ( looping && chan->soundShader->entries[0]->hardwareBuffer && !haveLeadin ) ? AL_TRUE : AL_FALSE );
-#if 1
-			alSourcef( chan->openalSource, AL_REFERENCE_DISTANCE, mind );
-			alSourcef( chan->openalSource, AL_MAX_DISTANCE, maxd );
-#endif
-			alSourcef( chan->openalSource, AL_PITCH, ( slowmoActive && !chan->disallowSlow ) ? ( slowmoSpeed ) : ( 1.0f ) );
-
-			if (idSoundSystemLocal::useEFXReverb) {
-				if (enviroSuitActive) {
-					alSourcei(chan->openalSource, AL_DIRECT_FILTER, listenerFilters[0]);
-					alSource3i(chan->openalSource, AL_AUXILIARY_SEND_FILTER, listenerSlot, 0, listenerFilters[1]);
-				} else {
-					alSourcei(chan->openalSource, AL_DIRECT_FILTER, AL_FILTER_NULL);
-					alSource3i(chan->openalSource, AL_AUXILIARY_SEND_FILTER, listenerSlot, 0, AL_FILTER_NULL);
-				}
-			}
-
-
-			if ( ( !looping && chan->leadinSample->hardwareBuffer )
-				|| ( looping && !haveLeadin && chan->soundShader->entries[0]->hardwareBuffer ) ) {
-				// handle uncompressed (non streaming) single shot and looping sounds
-				// DG: ... that have no leadin (with leadin we still need to switch to another sound,
-				//     just use streaming code for that) - see https://github.com/dhewm/dhewm3/issues/291
-				if ( chan->triggered ) {
-					alSourcei( chan->openalSource, AL_BUFFER, looping ? chan->soundShader->entries[0]->openalBuffer : chan->leadinSample->openalBuffer );
-				}
-			} else {
-				ALint finishedbuffers;
-				ALuint buffers[3];
-
-				// handle streaming sounds (decode on the fly) both single shot AND looping
-				if ( chan->triggered ) {
-					alSourcei( chan->openalSource, AL_BUFFER, 0 );
-					alDeleteBuffers( 3, &chan->lastopenalStreamingBuffer[0] );
-					chan->lastopenalStreamingBuffer[0] = chan->openalStreamingBuffer[0];
-					chan->lastopenalStreamingBuffer[1] = chan->openalStreamingBuffer[1];
-					chan->lastopenalStreamingBuffer[2] = chan->openalStreamingBuffer[2];
-					alGenBuffers( 3, &chan->openalStreamingBuffer[0] );
-					buffers[0] = chan->openalStreamingBuffer[0];
-					buffers[1] = chan->openalStreamingBuffer[1];
-					buffers[2] = chan->openalStreamingBuffer[2];
-					finishedbuffers = 3;
-				} else {
-					alGetSourcei( chan->openalSource, AL_BUFFERS_PROCESSED, &finishedbuffers );
-					alSourceUnqueueBuffers( chan->openalSource, finishedbuffers, &buffers[0] );
-					if ( finishedbuffers == 3 ) {
-						chan->triggered = true;
-					}
-				}
-
-				for ( j = 0; j < finishedbuffers; j++ ) {
-					chan->GatherChannelSamples( chan->openalStreamingOffset * sample->objectInfo.nChannels, MIXBUFFER_SAMPLES * sample->objectInfo.nChannels, alignedInputSamples );
-					for ( int i = 0; i < ( MIXBUFFER_SAMPLES * sample->objectInfo.nChannels ); i++ ) {
-						if ( alignedInputSamples[i] < -32768.0f )
-							((short *)alignedInputSamples)[i] = -32768;
-						else if ( alignedInputSamples[i] > 32767.0f )
-							((short *)alignedInputSamples)[i] = 32767;
-						else
-							((short *)alignedInputSamples)[i] = idMath::FtoiFast( alignedInputSamples[i] );
-					}
-					alBufferData( buffers[j], chan->leadinSample->objectInfo.nChannels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16, alignedInputSamples, MIXBUFFER_SAMPLES * sample->objectInfo.nChannels * sizeof( short ), 44100 );
-					chan->openalStreamingOffset += MIXBUFFER_SAMPLES;
-				}
-
-				if ( finishedbuffers ) {
-					alSourceQueueBuffers( chan->openalSource, finishedbuffers, &buffers[0] );
-				}
-			}
-
-			// (re)start if needed..
-			if ( chan->triggered ) {
-				alSourcePlay( chan->openalSource );
-				chan->triggered = false;
-			}
-		}
-	}
-#if 1 // DG: I /think/ this was only relevant for the old sound backends?
-	// FIXME: completely remove else branch, but for testing leave it in under com_asyncSound 2
-	//        (which also does the old 92-100ms updates)
-	else if( com_asyncSound.GetInteger() == 2 ) {
-
-		if ( slowmoActive && !chan->disallowSlow ) {
-			idSlowChannel slow = sound->GetSlowChannel( chan );
-
-			slow.AttachSoundChannel( chan );
-
-				if ( sample->objectInfo.nChannels == 2 ) {
-					// need to add a stereo path, but very few samples go through this
-					memset( alignedInputSamples, 0, sizeof( alignedInputSamples[0] ) * MIXBUFFER_SAMPLES * 2 );
-				} else {
-					slow.GatherChannelSamples( offset, MIXBUFFER_SAMPLES, alignedInputSamples );
-				}
-
-			sound->SetSlowChannel( chan, slow );
-		} else {
-			sound->ResetSlowChannel( chan );
-
-			// if we are getting a stereo sample adjust accordingly
-			if ( sample->objectInfo.nChannels == 2 ) {
-				// we should probably check to make sure any looping is also to a stereo sample...
-				chan->GatherChannelSamples( offset*2, MIXBUFFER_SAMPLES*2, alignedInputSamples );
-			} else {
-				chan->GatherChannelSamples( offset, MIXBUFFER_SAMPLES, alignedInputSamples );
-			}
-		}
-
-		//
-		// work out the left / right ear values
-		//
-		float	ears[6];
-		if ( global || omni ) {
-			// same for all speakers
-			for ( int i = 0 ; i < 6 ; i++ ) {
-				ears[i] = idSoundSystemLocal::s_globalFraction.GetFloat() * volume;
-			}
-			ears[3] = idSoundSystemLocal::s_subFraction.GetFloat() * volume;		// subwoofer
-
-		} else {
-			CalcEars( numSpeakers, spatializedOriginInMeters, listenerPos, listenerAxis, ears, spatialize );
-
-			for ( int i = 0 ; i < 6 ; i++ ) {
-				ears[i] *= volume;
-			}
-		}
-
-		// if the mask is 0, it really means do every channel
-		if ( !mask ) {
-			mask = 255;
-		}
-		// cleared mask bits set the mix volume to zero
-		for ( int i = 0 ; i < 6 ; i++ ) {
-			if ( !(mask & ( 1 << i ) ) ) {
-				ears[i] = 0;
-			}
-		}
-
-		// if sounds are generally normalized, using a mixing volume over 1.0 will
-		// almost always cause clipping noise.  If samples aren't normalized, there
-		// is a good call to allow overvolumes
-		if ( idSoundSystemLocal::s_clipVolumes.GetBool() && !( parms->soundShaderFlags & SSF_UNCLAMPED )  ) {
-			for ( int i = 0 ; i < 6 ; i++ ) {
-				if ( ears[i] > 1.0f ) {
-					ears[i] = 1.0f;
-				}
-			}
-		}
-
-		// if this is the very first mixing block, set the lastV
-		// to the current volume
-		if ( current44kHz == chan->trigger44kHzTime ) {
-			for ( j = 0 ; j < 6 ; j++ ) {
-				chan->lastV[j] = ears[j];
-			}
-		}
-
-		if ( numSpeakers == 6 ) {
-			if ( sample->objectInfo.nChannels == 1 ) {
-				SIMDProcessor->MixSoundSixSpeakerMono( finalMixBuffer, alignedInputSamples, MIXBUFFER_SAMPLES, chan->lastV, ears );
-			} else {
-				SIMDProcessor->MixSoundSixSpeakerStereo( finalMixBuffer, alignedInputSamples, MIXBUFFER_SAMPLES, chan->lastV, ears );
-			}
-		} else {
-			if ( sample->objectInfo.nChannels == 1 ) {
-				SIMDProcessor->MixSoundTwoSpeakerMono( finalMixBuffer, alignedInputSamples, MIXBUFFER_SAMPLES, chan->lastV, ears );
-			} else {
-				SIMDProcessor->MixSoundTwoSpeakerStereo( finalMixBuffer, alignedInputSamples, MIXBUFFER_SAMPLES, chan->lastV, ears );
-			}
-		}
-
-		for ( j = 0 ; j < 6 ; j++ ) {
-			chan->lastV[j] = ears[j];
-		}
-
-	}
-#endif // 1/0
-
-	soundSystemLocal.soundStats.activeSounds++;
-
-}
-#endif // !D3_SOUND_SOFTWARE_MIXER
+// idSoundWorldLocal::MixChannel, which mixes one channel, is in snd_mixer.cpp
 
 /*
 ===============

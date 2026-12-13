@@ -59,11 +59,8 @@ public:
 ===============================================================================
 */
 
-#if defined(_WIN32) && !defined(_WIN64)
-#define VPCALL __fastcall
-#else
+// was __fastcall on 32-bit Windows, which is no longer a target
 #define VPCALL
-#endif
 
 class idVec2;
 class idVec3;

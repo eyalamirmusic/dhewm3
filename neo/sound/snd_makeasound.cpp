@@ -8,8 +8,8 @@ the terms of the GNU General Public License, version 3 or (at your option)
 any later version. See COPYING.txt.
 
 The only file that includes MakeASound (https://github.com/eyalamirmusic/MakeASound,
-MIT). It implements idSoundOutput (snd_output.h) on MakeASound's DeviceManager
-and is built only with DHEWM3_SOUND_BACKEND=MakeASound. It deliberately
+MIT). It implements idSoundOutput (snd_output.h) on MakeASound's DeviceManager.
+It deliberately
 includes no engine header: everything the engine needs goes through the plain
 interface in snd_output.h.
 

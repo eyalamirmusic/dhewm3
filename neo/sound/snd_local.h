@@ -30,80 +30,15 @@ If you have questions concerning this license or the applicable additional terms
 #define __SND_LOCAL_H__
 
 /*
-	Two sound backends, chosen at configure time (DHEWM3_SOUND_BACKEND):
-
-	OpenAL       every channel drives an OpenAL source; OpenAL Soft mixes,
-	             spatializes (optionally with HRTF) and applies EFX reverb.
-
-	MakeASound   D3_SOUND_SOFTWARE_MIXER is defined. Doom 3's own software
-	             mixer (snd_mixer.cpp) mixes every channel into 44.1 kHz
-	             blocks, a software EAX reverb (snd_reverb.cpp) replaces EFX,
-	             and the blocks go to the device through idSoundOutput
-	             (snd_output.h, implemented on MakeASound in snd_makeasound.cpp).
-	             No OpenAL header is included and nothing links OpenAL.
+	Doom 3's own software mixer (snd_mixer.cpp) mixes every channel into
+	44.1 kHz blocks, a software EAX reverb (snd_reverb.cpp) plays the efx
+	presets, and the blocks go to the device through idSoundOutput
+	(snd_output.h, implemented on MakeASound in snd_makeasound.cpp).
 */
-
-#ifndef D3_SOUND_SOFTWARE_MIXER
-
-#ifdef ID_DEDICATED
-// stub-only mode: AL_API and ALC_API shouldn't refer to any dll-stuff
-// because the implemenations are in openal_stub.cpp
-// this is ensured by defining AL_LIBTYPE_STATIC before including the AL headers
-#define AL_LIBTYPE_STATIC
-// newer versions of openal-soft set the noexcept attribute to functions, older ones didn't
-// just disable that so the stub functions continue to match the prototypes in the header
-#define AL_DISABLE_NOEXCEPT
-#endif
-
-#include <AL/al.h>
-#include <AL/alc.h>
-#include <AL/alext.h>
-
-// DG: make this code build with older OpenAL headers that don't know about ALC_SOFT_HRTF
-//     which provides LPALCRESETDEVICESOFT for idSoundSystemLocal::alcResetDeviceSOFT()
-#ifndef ALC_SOFT_HRTF
-  typedef ALCboolean (ALC_APIENTRY*LPALCRESETDEVICESOFT)(ALCdevice *device, const ALCint *attribs);
-#endif
-
-// DG: ALC_SOFT_output_mode is pretty new, provide compatibility..
-#ifndef ALC_SOFT_output_mode
-  #define ALC_SOFT_output_mode
-  #define ALC_OUTPUT_MODE_SOFT                     0x19AC
-  #define ALC_ANY_SOFT                             0x19AD
-
-  #define ALC_STEREO_BASIC_SOFT                    0x19AE
-  #define ALC_STEREO_UHJ_SOFT                      0x19AF
-  #define ALC_STEREO_HRTF_SOFT                     0x19B2
-
-  #define ALC_SURROUND_5_1_SOFT                    0x1504
-  #define ALC_SURROUND_6_1_SOFT                    0x1505
-  #define ALC_SURROUND_7_1_SOFT                    0x1506
-#endif
-// the following formats are defined in https://openal-soft.org/openal-extensions/SOFT_output_mode.txt
-// but commented out in OpenAL Softs current AL/alext.h
-#ifndef ALC_MONO_SOFT
-  #define ALC_MONO_SOFT                            0x1500
-#endif
-#ifndef ALC_STEREO_SOFT
-  #define ALC_STEREO_SOFT                          0x1501
-#endif
-#ifndef ALC_QUAD_SOFT
-  #define ALC_QUAD_SOFT                            0x1503
-#endif
-
-// DG: in case ALC_SOFT_output_limiter is not available in some headers..
-#ifndef ALC_SOFT_output_limiter
-  #define ALC_SOFT_output_limiter
-  #define ALC_OUTPUT_LIMITER_SOFT                  0x199A
-#endif
-
-#else // D3_SOUND_SOFTWARE_MIXER
 
 #include "sound/snd_reverb.h"
 
 class idSoundOutput;
-
-#endif // D3_SOUND_SOFTWARE_MIXER
 
 #include "framework/UsercmdGen.h"
 #include "sound/efxlib.h"
@@ -437,11 +372,6 @@ public:
 	void				Start( void );
 	void				Stop( void );
 	void				GatherChannelSamples( int sampleOffset44k, int sampleCount44k, float *dest ) const;
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	void				ALStop( void );			// free OpenAL resources if any
-#else
-	void				ALStop( void ) {}		// the software mixer holds no per-channel device resources
-#endif
 
 	bool				triggerState;
 	int					trigger44kHzTime;		// hardware time sample the channel started
@@ -456,17 +386,9 @@ public:
 	float				lastV[6];				// last calculated volume for each speaker, so we can smoothly fade
 	idSoundFade			channelFade;
 	bool				triggered;				// (re)started since it was last mixed
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	ALuint				openalSource;
-	ALuint				openalStreamingOffset;
-	ALuint				openalStreamingBuffer[3];
-	ALuint				lastopenalStreamingBuffer[3];
-#else
 	float				lastReverbSend;			// reverb send gain of the last mixed block, for ramping
-#endif
 	bool				stopped;
 
-	bool				paused;					// DG: currently paused, but generally still playing - for when menu is open etc
 
 	bool				disallowSlow;
 
@@ -509,9 +431,6 @@ public:
 	//----------------------------------------------
 
 	void				Clear( void );
-
-	void				PauseAll( void );   // DG: to pause active OpenAL sources when entering menu etc
-	void				UnPauseAll( void ); // DG: to resume active OpenAL sources when leaving menu etc
 
 	void				OverrideParms( const soundShaderParms_t *base, const soundShaderParms_t *over, soundShaderParms_t *out );
 	void				CheckForCompletion( int current44kHzTime );
@@ -673,14 +592,9 @@ public:
 	idSoundEmitterLocal *	AllocLocalSoundEmitter();
 	void					CalcEars( int numSpeakers, idVec3 realOrigin, idVec3 listenerPos, idMat3 listenerAxis, float ears[6], float spatialize );
 	bool					CalcChannelVolume( idSoundEmitterLocal *sound, idSoundChannel *chan, int current44kHz, channelVolume_t &cv );
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	void					AddChannelContribution( idSoundEmitterLocal *sound, idSoundChannel *chan,
-												int current44kHz, int numSpeakers, float *finalMixBuffer );
-#else
 	void					MixChannel( idSoundEmitterLocal *sound, idSoundChannel *chan, const channelVolume_t &cv,
 										int current44kHz, int numSpeakers, float *finalMixBuffer, float reverbSendGain, bool fadeOut );
 	void					UpdateListenerReverb( void );
-#endif
 	void					MixLoop( int current44kHz, int numSpeakers, float *finalMixBuffer );
 	void					AVIUpdate( void );
 	void					ResolveOrigin( const int stackDepth, const soundPortalTrace_t *prevStack, const int soundArea, const float dist, const idVec3& soundOrigin, idSoundEmitterLocal *def );
@@ -697,18 +611,10 @@ public:
 	idVec3					listenerQU;			// position in "quake units"
 	int						listenerArea;
 	idStr					listenerAreaName;
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	ALuint					listenerEffect;
-	ALuint					listenerSlot;
-	bool					listenerAreFiltersInitialized;
-	ALuint					listenerFilters[2]; // 0 - direct; 1 - send.
-	float					listenerSlotReverbGain;
-#else
 	const idSoundEffect *	listenerEffect;			// the preset for the listener's area, NULL for none
 	int						listenerEffectGeneration;	// soundSystemLocal.efxGeneration it was found in
 	int						listenerEffectArea;		// the area (and name) it was looked up for
 	idStr					listenerEffectAreaName;
-#endif
 
 	int						gameMsec;
 	int						game44kHz;
@@ -738,17 +644,6 @@ idSoundSystemLocal
 
 ===================================================================================
 */
-
-#ifndef D3_SOUND_SOFTWARE_MIXER
-typedef struct {
-	ALuint			handle;
-	int				startTime;
-	idSoundChannel	*chan;
-	bool			inUse;
-	bool			looping;
-	bool			stereo;
-} openalSource_t;
-#endif
 
 class idSoundSystemLocal : public idSoundSystem {
 public:
@@ -805,22 +700,12 @@ public:
 
 	void					DoEnviroSuit( float* samples, int numSamples, int numSpeakers );
 
-	// returns true if openalDevice is still available,
-	// otherwise it will try to recover the device and return false while it's gone
-	// (display audio sound devices sometimes disappear for a few seconds when switching resolution)
-	// (software mixer: reports device notifications; MakeASound recovers the device itself)
+	// returns true if the output device is open; reports device notifications
+	// (MakeASound recovers a lost device by itself)
 	bool					CheckDeviceAndRecoverIfNeeded();
 
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	ALuint					AllocOpenALSource( idSoundChannel *chan, bool looping, bool stereo );
-	void					FreeOpenALSource( ALuint handle );
-
-	// resets the OpenAL device, applying the settings of s_alHRTF and s_alOutputLimiter
-	// returns false if that failed, or the necessary OpenAL extension isn't available
-	bool					ResetALDevice();
-#else
-	// snd_mixer.cpp: the parts of Init / Shutdown / InitHW / ShutdownHW that
-	// differ from the OpenAL backend
+	// snd_mixer.cpp: the mixer's and the output's parts of Init / Shutdown /
+	// InitHW / ShutdownHW
 	void					InitMixer( void );
 	void					ShutdownMixer( void );
 	bool					OpenOutput( void );
@@ -831,7 +716,6 @@ public:
 	void					MixBlock( int numSpeakers );
 	// mixes the reverb bus into a world's finalMixBuffer at the end of its MixLoop
 	void					ProcessReverb( float *mixBuffer, int numSpeakers );
-#endif
 
 	idSoundCache *			soundCache;
 
@@ -861,7 +745,6 @@ public:
 
 	idList<SoundFX*>		fxList;
 
-#ifdef D3_SOUND_SOFTWARE_MIXER
 	idSoundOutput *			output;					// the device, see snd_output.h
 	int						nextMix44kHz;			// sound time of the next block to mix
 	int						numMixSpeakers;			// 2 or 6, what the output was opened with
@@ -878,29 +761,6 @@ public:
 	static idCVar			s_maxVoices;
 	static idCVar			s_deviceSampleRate;
 	static idCVar			s_deviceBlockSize;
-#else
-	ALCdevice				*openalDevice;
-	ALCcontext				*openalContext;
-	ALsizei					openalSourceCount;
-	openalSource_t			openalSources[256];
-
-	LPALGENEFFECTS			alGenEffects;
-	LPALDELETEEFFECTS		alDeleteEffects;
-	LPALISEFFECT			alIsEffect;
-	LPALEFFECTI				alEffecti;
-	LPALEFFECTF				alEffectf;
-	LPALEFFECTFV			alEffectfv;
-	LPALGENFILTERS			alGenFilters;
-	LPALDELETEFILTERS		alDeleteFilters;
-	LPALISFILTER			alIsFilter;
-	LPALFILTERI				alFilteri;
-	LPALFILTERF				alFilterf;
-	LPALGENAUXILIARYEFFECTSLOTS		alGenAuxiliaryEffectSlots;
-	LPALDELETEAUXILIARYEFFECTSLOTS	alDeleteAuxiliaryEffectSlots;
-	LPALISAUXILIARYEFFECTSLOT		alIsAuxiliaryEffectSlot;
-	LPALAUXILIARYEFFECTSLOTI		alAuxiliaryEffectSloti;
-	LPALAUXILIARYEFFECTSLOTF		alAuxiliaryEffectSlotf;
-#endif
 
 	idEFXFile				EFXDatabase;
 	bool					efxloaded;
@@ -909,18 +769,6 @@ public:
 							// mark available during initialization, or through an explicit test
 	static int				EFXAvailable;
 
-	static bool				alHRTFavailable; // needs ALC_SOFT_HRTF extension
-	static bool				alOutputLimiterAvailable; // needs ALC_SOFT_output_limiter extension (+ HRTF extension)
-	static bool				alEnumerateAllAvailable;  // needs ALC_ENUMERATE_ALL_EXT
-	static bool				alIsDisconnectAvailable;  // needs ALC_EXT_disconnect
-	static bool				alOutputModeAvailable;    // needs ALC_SOFT_output_mode
-
-	// DG: for CheckDeviceAndRecoverIfNeeded()
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	LPALCRESETDEVICESOFT	alcResetDeviceSOFT; // needs ALC_SOFT_HRTF extension
-#endif
-	int						resetRetryCount;
-	unsigned int			lastCheckTime;
 
 	static idCVar			s_noSound;
 	static idCVar			s_device;
@@ -954,8 +802,6 @@ public:
 	static idCVar			s_alReverbGain;
 
 	static idCVar			s_scaleDownAndClamp;
-	static idCVar			s_alOutputLimiter;
-	static idCVar			s_alHRTF;
 
 	static idCVar			s_slowAttenuate;
 
@@ -996,10 +842,6 @@ public:
 	int						objectMemSize;				// object size in memory
 	byte *					nonCacheData;				// if it's not cached
 	byte *					amplitudeData;				// precomputed min,max amplitude pairs
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	ALuint					openalBuffer;				// openal buffer
-#endif
-	bool					hardwareBuffer;				// always false with the software mixer
 	bool					defaultSound;
 	bool					onDemand;
 	bool					purged;

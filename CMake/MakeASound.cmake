@@ -1,4 +1,4 @@
-# MakeASound - the audio device library behind DHEWM3_SOUND_BACKEND=MakeASound.
+# MakeASound - the audio device library the sound system plays through.
 #
 # https://github.com/eyalamirmusic/MakeASound (MIT), on miniaudio. dhewm3 uses
 # its device I/O only - DeviceManager, through neo/sound/snd_makeasound.cpp,
@@ -24,8 +24,7 @@ endif()
 
 if(CMAKE_VERSION VERSION_LESS 3.31)
 	message(FATAL_ERROR
-		"The MakeASound sound backend needs CMake 3.31 or newer (this is ${CMAKE_VERSION}).\n"
-		"Update CMake, or configure with -DDHEWM3_SOUND_BACKEND=OpenAL")
+		"MakeASound, the sound backend, needs CMake 3.31 or newer (this is ${CMAKE_VERSION}).")
 endif()
 
 include(CPM)

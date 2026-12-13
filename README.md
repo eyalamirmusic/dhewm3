@@ -55,12 +55,9 @@ Compared to the original _DOOM 3_, the changes of _dhewm 3_ worth mentioning are
   and Metal / Direct3D 12 / Vulkan / WebGPU for rendering, in place of upstream's
   platform layer and OpenGL renderer. There is one renderer, not several: the shaders are
   written once against eacp's shader graph and it emits each backend's shading language.
-- Two sound backends, chosen at configure time with `DHEWM3_SOUND_BACKEND`:
-  - `MakeASound` (the default): Doom 3's own software mixer, revived, with a software
-    EAX reverb, played through [MakeASound](https://github.com/eyalamirmusic/MakeASound)'s
-    device I/O. It does not need or link OpenAL.
-  - `OpenAL`: OpenAL Soft doing the mixing, spatialization (with HRTF) and EFX reverb
-    (EAX-like sound effects on all platforms/hardware).
+- Sound: Doom 3's own software mixer, revived, with a software EAX reverb (the maps'
+  EAX-like effects on all platforms/hardware), played through
+  [MakeASound](https://github.com/eyalamirmusic/MakeASound)'s device I/O. OpenAL is gone.
 - A browser build: WebAssembly + WebGPU, which streams the free Doom 3 demo into the page,
   keeps settings, savegames and the demo data between visits, and has on-screen touch
   controls on phones and tablets
@@ -113,24 +110,19 @@ See [Configuration.md](./Configuration.md) for dhewm3-specific configuration.
 ## Compiling
 
 This fork builds for **macOS**, **Windows**, **Linux** and the **web** (Emscripten). The
-build system is [CMake](http://cmake.org/) 3.21 or newer, and **3.31 or newer** for the
-default `MakeASound` sound backend (CMake stops with an error otherwise; use
-`-DDHEWM3_SOUND_BACKEND=OpenAL` on an older one). Always configure from the repository
-root, not from `neo/`.
+build system is [CMake](http://cmake.org/) **3.31 or newer** (MakeASound, the sound
+backend, needs it; CMake stops with an error otherwise). Always configure from the
+repository root, not from `neo/`.
 
 Fetched by CMake ([CPM](https://github.com/cpm-cmake/CPM.cmake)) rather than installed:
 
 - [eacp](https://github.com/eyalamirmusic/eacp) (its `develop` branch), the platform layer;
   point `CPM_eacp_SOURCE` at a local checkout to build against one.
-- [MakeASound](https://github.com/eyalamirmusic/MakeASound) (its `develop` branch), for the
-  default sound backend; `CPM_MakeASound_SOURCE` likewise.
+- [MakeASound](https://github.com/eyalamirmusic/MakeASound) (its `develop` branch), the
+  sound output; `CPM_MakeASound_SOURCE` likewise.
 
 Optional libraries, not part of the tree:
 
-- [OpenAL Soft](https://openal-soft.org/) (Apple's and Creative's OpenAL are made of fail),
-  only with `-DDHEWM3_SOUND_BACKEND=OpenAL` (or `-DDHEWM3_BUILD_REVERB_TEST=ON`). Found
-  through Homebrew on macOS; on Windows and Linux CMake fetches and builds it, unless it
-  finds an installed one first.
 - libcurl (optional, required for server downloads)
 
 The build is the usual CMake two-liner, run from the root of the repository:
@@ -172,8 +164,6 @@ Useful options (pass as `-DOPTION=VALUE` to the first command):
 | Option | Default | Meaning |
 | ------ | ------- | ------- |
 | `CMAKE_OSX_ARCHITECTURES` | unset (native) | which architectures to build for |
-| `DHEWM3_SOUND_BACKEND` | `MakeASound` | the sound backend: `MakeASound` (software mixer) or `OpenAL` |
-| `CMAKE_PREFIX_PATH` | - | where to look for OpenAL Soft |
 | `CPM_eacp_SOURCE` | - | build against a local eacp checkout instead of fetching one |
 | `CPM_MakeASound_SOURCE` | - | build against a local MakeASound checkout instead of fetching one |
 | `DHEWM3_UNITY_BUILD_DEPS` | `ON` for web, `OFF` otherwise | compile the dependencies (not dhewm3 itself) as unity builds |
@@ -185,39 +175,18 @@ Run `cmake -LH -B build` for the full list.
 
 ### macOS
 
-Install CMake with [Homebrew](https://brew.sh), plus openal-soft if you want the OpenAL
-sound backend:
+Install CMake with [Homebrew](https://brew.sh):
 
 ```
 brew install cmake
-brew install openal-soft   # only for -DDHEWM3_SOUND_BACKEND=OpenAL
 ```
-
-Homebrew keeps openal-soft keg-only, but CMake finds it anyway - the buildsystem asks
-`brew` where it lives.
 
 `CMAKE_OSX_ARCHITECTURES` is set nowhere in this fork, so the two-liner above builds
 natively for the machine it runs on, which is what you want while developing. A
 **universal** build works: a Release build with `-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"`
 has been built and run locally on Apple Silicon, natively and under Rosetta. Either way
 the binaries need macOS 11.0 or newer (`CMAKE_OSX_DEPLOYMENT_TARGET`, `11.0` by default).
-
-Only the OpenAL sound backend (`-DDHEWM3_SOUND_BACKEND=OpenAL`) needs more for a
-universal build: a universal OpenAL Soft, since Homebrew ships single-architecture
-libraries:
-
-```
-cmake -S /path/to/openal-soft -B build-openal -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
-      -DCMAKE_INSTALL_PREFIX=$PWD/deps
-cmake --build build-openal --parallel && cmake --install build-openal
-
-cmake -B build -DDHEWM3_SOUND_BACKEND=OpenAL -DCMAKE_PREFIX_PATH=$PWD/deps -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
-cmake --build build --parallel
-```
-
-CMake checks at configure time that OpenAL is universal when you ask for two
-architectures, rather than letting the linker fail with something cryptic. CI builds
-only the web version
+CI builds only the web version
 ([.github/workflows/pages.yml](.github/workflows/pages.yml)), not the native ones.
 
 Once it's built you can run it right there:
@@ -233,8 +202,8 @@ that contains `base/` with `pak000.pk4` to `pak008.pk4`.*
 
 Direct3D 12, so Windows 10 or newer, on x86_64 or arm64. What you need is a C++20
 compiler, CMake and Git (CPM uses it to fetch eacp and MakeASound); there are no
-dependencies to install, because what the build needs - eacp, MakeASound, and OpenAL
-Soft with the OpenAL backend - it fetches and builds itself. MSVC and clang-cl are both
+dependencies to install, because what the build needs - eacp and MakeASound - it
+fetches and builds itself. MSVC and clang-cl are both
 fine. Plain `cmake -B build` picks the Visual Studio generator, which needs no developer
 prompt; it is multi-config, so say which configuration to build:
 
@@ -243,8 +212,7 @@ cmake -B build
 cmake --build build --parallel --config Release
 ```
 
-`build\neo\Release\dhewm3.exe`, with `base.dll` and `d3xp.dll` beside it (and
-`OpenAL32.dll` with the OpenAL backend). Without `--config` it is a Debug build, in
+`build\neo\Release\dhewm3.exe`, with `base.dll` and `d3xp.dll` beside it. Without `--config` it is a Debug build, in
 `build\neo\Debug\`. Run it from anywhere:
 
 ```
@@ -375,12 +343,6 @@ finally expired.
 Note that this did not change the visual appearance of the game, and didn't seem to
 make a noticeable performance difference (on halfway-recent hardware) either.
 
-## MayaImport
-
-The code for our Maya export plugin is included, if you are a Maya licensee
-you can obtain the SDK from Autodesk.
-
-
 # LICENSE
 
 See COPYING.txt for the GNU GENERAL PUBLIC LICENSE
@@ -414,28 +376,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-## PropTree
-
-neo/tools/common/PropTree/*
-
-Copyright (C) 1998-2001 Scott Ramsay
-
-sramsay@gonavi.com
-
-http://www.gonavi.com
-
-This material is provided "as is", with absolutely no warranty expressed
-or implied. Any use is at your own risk.
-
-Permission to use or copy this software for any purpose is hereby granted
-without fee, provided the above notices are retained on all copies.
-Permission to modify the code and to distribute modified code is granted,
-provided the above notices are retained, and a notice that the code was
-modified is included with the above copyright notice.
-
-If you use this code, drop me an email.  I'd like to know if you find the code
-useful.
 
 ## Base64 implementation
 

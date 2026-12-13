@@ -186,15 +186,7 @@ void idSoundChannel::Clear( void ) {
 	memset( &parms, 0, sizeof(parms) );
 
 	triggered = false;
-	paused = false;
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	openalSource = 0;
-	openalStreamingOffset = 0;
-	openalStreamingBuffer[0] = openalStreamingBuffer[1] = openalStreamingBuffer[2] = 0;
-	lastopenalStreamingBuffer[0] = lastopenalStreamingBuffer[1] = lastopenalStreamingBuffer[2] = 0;
-#else
 	lastReverbSend = 0.0f;
-#endif
 }
 
 /*
@@ -222,40 +214,6 @@ void idSoundChannel::Stop( void ) {
 		decoder = NULL;
 	}
 }
-
-#ifndef D3_SOUND_SOFTWARE_MIXER
-/*
-===================
-idSoundChannel::ALStop
-===================
-*/
-void idSoundChannel::ALStop( void ) {
-	if ( alIsSource( openalSource ) ) {
-		alSourceStop( openalSource );
-		alSourcei( openalSource, AL_BUFFER, 0 );
-		// unassociate effect slot from source, so the effect slot can be deleted on shutdown
-		// even though the source itself is deleted later (in idSoundSystemLocal::Shutdown())
-		alSource3i( openalSource, AL_AUXILIARY_SEND_FILTER, AL_EFFECTSLOT_NULL, 0, AL_FILTER_NULL );
-		soundSystemLocal.FreeOpenALSource( openalSource );
-	}
-
-	if ( openalStreamingBuffer[0] && openalStreamingBuffer[1] && openalStreamingBuffer[2] ) {
-		alGetError();
-		alDeleteBuffers( 3, &openalStreamingBuffer[0] );
-		if ( alGetError() == AL_NO_ERROR ) {
-			openalStreamingBuffer[0] = openalStreamingBuffer[1] = openalStreamingBuffer[2] = 0;
-		}
-	}
-
-	if ( lastopenalStreamingBuffer[0] && lastopenalStreamingBuffer[1] && lastopenalStreamingBuffer[2] ) {
-		alGetError();
-		alDeleteBuffers( 3, &lastopenalStreamingBuffer[0] );
-		if ( alGetError() == AL_NO_ERROR ) {
-			lastopenalStreamingBuffer[0] = lastopenalStreamingBuffer[1] = lastopenalStreamingBuffer[2] = 0;
-		}
-	}
-}
-#endif // !D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===================
@@ -372,7 +330,6 @@ void idSoundEmitterLocal::Clear( void ) {
 	int i;
 
 	for( i = 0; i < SOUND_MAX_CHANNELS; i++ ) {
-		channels[i].ALStop();
 		channels[i].Clear();
 	}
 
@@ -459,13 +416,6 @@ void idSoundEmitterLocal::CheckForCompletion( int current44kHzTime ) {
 
 			// see if this channel has completed
 			if ( !( chan->parms.soundShaderFlags & SSF_LOOPING ) ) {
-#ifndef D3_SOUND_SOFTWARE_MIXER
-				ALint state = AL_PLAYING;
-
-				if ( alIsSource( chan->openalSource ) ) {
-					alGetSourcei( chan->openalSource, AL_SOURCE_STATE, &state );
-				}
-#endif
 				idSlowChannel slow = GetSlowChannel( chan );
 
 				if ( soundWorld->slowmoActive && slow.IsActive() ) {
@@ -478,9 +428,6 @@ void idSoundEmitterLocal::CheckForCompletion( int current44kHzTime ) {
 					}
 				} else if ( ( chan->trigger44kHzTime + chan->leadinSample->LengthIn44kHzSamples() < current44kHzTime ) || ( chan->stopped ) ) {
 					chan->Stop();
-
-					// free hardware resources
-					chan->ALStop();
 
 					// if this was an onDemand sound, purge the sample now
 					if ( chan->leadinSample->onDemand ) {
@@ -777,7 +724,6 @@ int idSoundEmitterLocal::StartSound( const idSoundShader *shader, const s_channe
 
 				// if this was an onDemand sound, purge the sample now
 				if ( chan->leadinSample->onDemand ) {
-					chan->ALStop();
 					chan->leadinSample->PurgeSoundSample();
 				}
 				break;
@@ -837,9 +783,6 @@ int idSoundEmitterLocal::StartSound( const idSoundShader *shader, const s_channe
 
 	// the sound will start mixing in the next async mix block
 	chan->triggered = true;
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	chan->openalStreamingOffset = 0;
-#endif
 	chan->trigger44kHzTime = start44kHz;
 	chan->parms = chanParms;
 	chan->triggerGame44kHzTime = soundWorld->game44kHz;
@@ -958,9 +901,6 @@ void idSoundEmitterLocal::StopSound( const s_channelType channel ) {
 		// stop it
 		chan->Stop();
 
-		// free hardware resources
-		chan->ALStop();
-
 		// if this was an onDemand sound, purge the sample now
 		// Note: if sound is disabled (s_noSound 1), leadinSample can be NULL
 		if ( chan->leadinSample && chan->leadinSample->onDemand ) {
@@ -974,59 +914,6 @@ void idSoundEmitterLocal::StopSound( const s_channelType channel ) {
 	Sys_LeaveCriticalSection();
 }
 
-#ifdef D3_SOUND_SOFTWARE_MIXER
-// The software mixer does not mix a paused sound world at all (see
-// idSoundWorldLocal::MixLoop in snd_mixer.cpp), and UnPause() shifts the
-// channels' start times by the paused duration, so there is nothing to do here.
-void idSoundEmitterLocal::PauseAll( void ) {
-}
-
-void idSoundEmitterLocal::UnPauseAll( void ) {
-}
-#else
-// DG: to pause active OpenAL sources when entering menu etc
-void idSoundEmitterLocal::PauseAll( void ) {
-
-	Sys_EnterCriticalSection();
-
-	for( int i = 0; i < SOUND_MAX_CHANNELS; i++ ) {
-		idSoundChannel	*chan = &channels[i];
-
-		if ( !chan->triggerState ) {
-			continue;
-		}
-
-		if ( alIsSource( chan->openalSource ) ) {
-			alSourcePause( chan->openalSource );
-			chan->paused = true;
-		}
-	}
-
-	Sys_LeaveCriticalSection();
-}
-
-
-// DG: to resume active OpenAL sources when leaving menu etc
-void idSoundEmitterLocal::UnPauseAll( void ) {
-
-	Sys_EnterCriticalSection();
-
-	for( int i = 0; i < SOUND_MAX_CHANNELS; i++ ) {
-		idSoundChannel	*chan = &channels[i];
-
-		if ( !chan->triggerState ) {
-			continue;
-		}
-
-		if ( alIsSource( chan->openalSource ) && chan->paused ) {
-			alSourcePlay( chan->openalSource );
-			chan->paused = false;
-		}
-	}
-
-	Sys_LeaveCriticalSection();
-}
-#endif // D3_SOUND_SOFTWARE_MIXER
 
 /*
 ===================

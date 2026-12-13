@@ -20,8 +20,7 @@ any later version. See COPYING.txt.
 
 	This is the whole seam between the engine's sound code and the audio
 	device library: the engine includes only this header, and exactly one
-	source file (snd_makeasound.cpp, built with DHEWM3_SOUND_BACKEND=MakeASound)
-	implements it. Nothing here names a library type, so the engine side does
+	source file (snd_makeasound.cpp) implements it. Nothing here names a library type, so the engine side does
 	not see MakeASound, miniaudio or C++20 library headers.
 
 	Threading model:

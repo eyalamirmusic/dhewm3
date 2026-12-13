@@ -38,13 +38,8 @@ If you have questions concerning this license or the applicable additional terms
 #include "framework/Session_local.h"
 #include "framework/QuickStart.h"
 
-#if defined(__AROS__)
-#define CDKEY_FILEPATH CDKEY_FILE
-#define XPKEY_FILEPATH XPKEY_FILE
-#else
 #define CDKEY_FILEPATH "../" BASE_GAMEDIR "/" CDKEY_FILE
 #define XPKEY_FILEPATH "../" BASE_GAMEDIR "/" XPKEY_FILE
-#endif
 
 idCVar	idSessionLocal::com_showAngles( "com_showAngles", "0", CVAR_SYSTEM | CVAR_BOOL, "" );
 idCVar	idSessionLocal::com_minTics( "com_minTics", "1", CVAR_SYSTEM, "" );
@@ -2667,7 +2662,7 @@ void idSessionLocal::UpdateScreen( bool outOfSequence ) {
 idSessionLocal::Frame
 ===============
 */
-extern bool CheckOpenALDeviceAndRecoverIfNeeded();
+extern bool CheckSoundDeviceAndRecoverIfNeeded();
 extern int g_screenshotFormat;
 void idSessionLocal::Frame() {
 	D3P_ScopedCPUSample(Session_Frame);
@@ -2679,7 +2674,7 @@ void idSessionLocal::Frame() {
 	// DG: periodically check if sound device is still there and try to reset it if not
 	//     (calling this from idSoundSystem::AsyncUpdate(), which runs in a separate thread
 	//      by default, causes a deadlock when calling idCommon->Warning())
-	CheckOpenALDeviceAndRecoverIfNeeded();
+	CheckSoundDeviceAndRecoverIfNeeded();
 
 	// Editors that completely take over the game
 	if ( com_editorActive && ( com_editors & ( EDITOR_RADIANT | EDITOR_GUI ) ) ) {
