@@ -33,19 +33,10 @@ If you have questions concerning this license or the applicable additional terms
 
 #include "sys/sys_public.h"
 
-const char*	Posix_Cwd( void );
-
-const char* Posix_GetExePath();
-const char* Posix_GetSavePath();
-
 void		Posix_Exit( int ret );
 void		Posix_SetExit(int ret); // override the exit code
-void		Posix_SetExitSpawn( const char *exeName ); // set the process to be spawned when we quit
 
 void		Posix_InitSignalHandlers( void ); // also opens/creates dhewm3.log
 void		Posix_InitConsoleInput( void );
-void		Posix_Shutdown( void );
-
-void		Sys_DoStartProcess( const char *exeName, bool dofork = true ); // if not forking, current process gets replaced
 
 #endif

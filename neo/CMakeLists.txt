@@ -11,11 +11,12 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
 endif()
 
 # Three hosts, one platform layer. eacp owns the window, the input, the GPU and
-# the main loop on all of them; what differs is the Sys_ layer underneath - the
-# paths, the DLLs, the clock, the console output - which is sys/posix/ plus
-# sys/eacp/Platform.mm on macOS, sys/posix/ plus sys/linux/ on Linux, and
-# sys/win32/ on Windows. See the port's plan at `git show b2212f9:plan.md`,
-# Phase 2 step 11.
+# the main loop on all of them, and sys/eacp/Sys.cpp is the Sys_ layer they
+# share on top of eacp - the paths, the directories, the DLLs, the clipboard.
+# What differs is what eacp has no word for - the clock, the crash handlers,
+# the console - which is sys/posix/ (plus sys/eacp/Platform-Apple.mm on macOS
+# and iOS) and sys/win32/ on Windows. See the port's plan at
+# `git show b2212f9:plan.md`, Phase 2 step 11.
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	set(D3_LINUX ON)
 endif()
@@ -28,8 +29,9 @@ endif()
 
 # iOS and iPadOS (-DCMAKE_SYSTEM_NAME=iOS, Xcode generator): eacp's UIKit host
 # and Metal, the same as macOS above the Sys_ layer. The Sys_ layer is
-# sys/posix/ plus sys/ios/ - macOS's minus AppKit, with the app's sandbox
-# containers for paths. APPLE is set too, so everything Apple-wide applies.
+# macOS's, with the app's sandbox containers for paths, plus sys/ios/ for the
+# touch controls and the app's lifecycle. APPLE is set too, so everything
+# Apple-wide applies.
 if(IOS)
 	set(D3_IOS ON)
 endif()
@@ -39,7 +41,7 @@ if(NOT APPLE AND NOT WIN32 AND NOT D3_LINUX AND NOT D3_WEB)
 endif()
 
 if(APPLE)
-	# sys/osx/ and sys/eacp/ contain Objective-C(++) sources
+	# sys/eacp/ and sys/ios/ contain Objective-C(++) sources
 	enable_language(OBJC)
 	enable_language(OBJCXX)
 endif()
@@ -283,7 +285,7 @@ set(CMAKE_C_FLAGS_MINSIZEREL		"-DNDEBUG ${CMAKE_C_FLAGS_MINSIZEREL}")
 foreach(cfg DEBUG RELEASE RELWITHDEBINFO MINSIZEREL)
 	set(CMAKE_CXX_FLAGS_${cfg} "${CMAKE_C_FLAGS_${cfg}}")
 	if(APPLE)
-		# keep the Objective-C(++) sources in sys/osx/ on the same flags (esp. NDEBUG)
+		# keep the Objective-C(++) sources in sys/ on the same flags (esp. NDEBUG)
 		set(CMAKE_OBJC_FLAGS_${cfg}   "${CMAKE_C_FLAGS_${cfg}}")
 		set(CMAKE_OBJCXX_FLAGS_${cfg} "${CMAKE_C_FLAGS_${cfg}}")
 	endif()
@@ -840,8 +842,8 @@ set(src_renderbackend
 	renderer/RenderProgs_Eacp.cpp)
 
 # The eacp host: the window, the view that drives the frame, the input layer and
-# the ImGui platform backend. Every file here is portable C++ - the one that was
-# not is Platform.mm, and the Windows half of it is sys/win32/win_main.cpp.
+# the ImGui platform backend, and the Sys_ layer every host shares on top of
+# eacp (Sys.cpp). Every file here is portable C++.
 set(src_sys
 	sys/eacp/App.h
 	sys/eacp/Main.cpp
@@ -852,6 +854,7 @@ set(src_sys
 	sys/eacp/GameData.h
 	sys/eacp/GameData.cpp
 	sys/eacp/Platform.h
+	sys/eacp/Sys.cpp
 	sys/eacp/GLimp.cpp
 	sys/eacp/Input.h
 	sys/eacp/Input.cpp
@@ -859,9 +862,8 @@ set(src_sys
 	sys/eacp/ImGuiBackend.cpp
 	sys/eacp/Touch.h
 
-	# Window-system-free, and shared by both hosts: the threading is on the
-	# standard library and the CPU feature detection on the compiler's own
-	# intrinsics.
+	# Window-system-free, and shared by every host: the threading is on eacp's
+	# threads and the CPU feature detection on the compiler's own intrinsics.
 	sys/cpu.cpp
 	sys/threads.cpp
 	sys/sys_local.cpp
@@ -871,12 +873,11 @@ set(src_sys
 	sys/sys_public.h
 )
 
-# And the Sys_ layer under it, which is the one thing that is per-host. Both
-# sides are the same 30-odd entry points: paths, directory listings, DLLs, the
-# clock, the console output, the clipboard and the sockets.
+# And what is per-host under it: what eacp has no word for - the clock, the
+# crash handlers, the console, the memory size - and the sockets.
 if(D3_IOS)
 	list(APPEND src_sys
-		sys/ios/ios_main.mm
+		sys/eacp/Platform-Apple.mm
 		sys/ios/IOSHost.h
 		sys/ios/Lifecycle.mm
 		sys/ios/TouchOverlay.mm
@@ -889,14 +890,12 @@ if(D3_IOS)
 		PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 elseif(APPLE)
 	list(APPEND src_sys
-		sys/eacp/Platform.mm
+		sys/eacp/Platform-Apple.mm
 		sys/posix/posix_net.cpp
 		sys/posix/posix_main.cpp
-		sys/osx/macosx_misc.mm
 	)
 elseif(D3_LINUX)
 	list(APPEND src_sys
-		sys/linux/linux_main.cpp
 		sys/posix/posix_net.cpp
 		sys/posix/posix_main.cpp
 	)
@@ -1023,10 +1022,10 @@ if(CORE)
 			target_link_options(dhewm3 PRIVATE "LINKER:-no_warn_duplicate_libraries")
 		endif()
 	elseif(D3_LINUX)
-		# dlopen() for the game libraries (in libc itself since glibc 2.34, a
-		# separate libdl before it) and the threads sys/threads.cpp starts.
+		# The threads sys/threads.cpp starts. (dlopen for the game libraries is
+		# eacp's now, and eacp-core links what it needs for it.)
 		find_package(Threads REQUIRED)
-		target_link_libraries(dhewm3 PRIVATE ${CMAKE_DL_LIBS} Threads::Threads)
+		target_link_libraries(dhewm3 PRIVATE Threads::Threads)
 	elseif(D3_WEB)
 		# eacp's link options for a page (a growable memory, a runtime that
 		# exits with Apps::quit, the uncaught-exception hook) and its page,
@@ -1090,10 +1089,10 @@ if(CORE)
 			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/GameData.js")
 	else()
 		# What sys/win32/ needs and eacp does not already bring: the sockets and
-		# the adapter table for win_net.cpp, the shell for Sys_GetPath's
-		# SHGetFolderPathW and idSysLocal::OpenURL, timeBeginPeriod, and the
-		# symbol lookup the crash handler walks a stack with.
-		target_link_libraries(dhewm3 PRIVATE ws2_32 iphlpapi shell32 ole32 winmm dbghelp)
+		# the adapter table for win_net.cpp, Sys_Init's CoInitialize,
+		# timeBeginPeriod, and the symbol lookup the crash handler walks a stack
+		# with.
+		target_link_libraries(dhewm3 PRIVATE ws2_32 iphlpapi ole32 winmm dbghelp)
 	endif()
 
 	if(CURL_FOUND)
@@ -1136,7 +1135,7 @@ if(CORE)
 	# the promise back rather than compile eacp's inline code under it.
 	if(NOT MSVC)
 		set(eacp_host_sources ${src_sys} ${src_renderbackend})
-		list(FILTER eacp_host_sources INCLUDE REGEX "^sys/eacp/|^sys/ios/|_Eacp\\.")
+		list(FILTER eacp_host_sources INCLUDE REGEX "^sys/|_Eacp\\.")
 		list(FILTER eacp_host_sources INCLUDE REGEX "\\.(cpp|mm)$")
 		set_property(SOURCE ${eacp_host_sources} APPEND PROPERTY COMPILE_OPTIONS -fno-finite-math-only)
 		# MakeASound's headers are eacp's too
@@ -1157,6 +1156,12 @@ if(CORE)
 	# library reads its name and version out of.
 	eacp_set_gui_subsystem(dhewm3)
 
+	# The icon Finder and Explorer show for the app before it runs: Doom 3's
+	# own, from the original Mac (.icns) and Windows (.ico) releases.
+	eacp_set_app_icon(dhewm3
+		ICNS "${CMAKE_CURRENT_SOURCE_DIR}/sys/res/dhewm3.icns"
+		ICO "${CMAKE_CURRENT_SOURCE_DIR}/sys/res/dhewm3.ico")
+
 	# What set_default_target_setting(dhewm3) would do, minus the two parts of it
 	# that are eacp's policy for eacp's own code rather than anything this target
 	# wants. It adds -Wall -Wextra -Wpedantic, which is right for a 2026 library
@@ -1169,7 +1174,7 @@ if(CORE)
 	if(D3_IOS)
 		# eacp's iOS template (its scene delegate is what Apps::run starts the
 		# app from), plus: a landscape-only, full-screen game with no status
-		# bar, and Documents - PATH_BASE, sys/ios/ios_main.mm - shared through
+		# bar, and Documents - PATH_BASE, sys/eacp/Sys.cpp - shared through
 		# the Files app and Finder, which is how game data gets onto a device.
 		eacp_plist_array(dhewm3_orientations
 			UIInterfaceOrientationLandscapeLeft
