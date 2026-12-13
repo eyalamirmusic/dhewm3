@@ -45,9 +45,12 @@ any later version. See COPYING.txt.
 
 class idSoundOutput {
 public:
+	// constexpr: implicitly inline from C++17, so std::min( x, MAX_CHANNELS ),
+	// which binds a reference, needs no out-of-line definition at -O0
+
 	// the rate the engine mixes at
-	static const int MIX_RATE = 44100;
-	static const int MAX_CHANNELS = 6;
+	static constexpr int MIX_RATE = 44100;
+	static constexpr int MAX_CHANNELS = 6;
 
 	// what to ask the device for
 	struct openParms_t {
