@@ -43,11 +43,6 @@ If you have questions concerning this license or the applicable additional terms
 #include "framework/GameCallbacks_local.h"
 #include "framework/Game.h"
 
-// Vista OpenGL wrapper check
-#ifdef _WIN32
-#include "sys/win32/win_local.h"
-#endif
-
 #include "stb_image_write.h"
 
 // functions that are not called every frame
