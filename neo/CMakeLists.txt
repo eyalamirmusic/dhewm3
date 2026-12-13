@@ -1,6 +1,6 @@
 # dhewm3 - a Doom 3 source port, on the eacp platform layer.
 #
-# Supported targets: macOS, Windows, Linux and the web (WebAssembly, Emscripten).
+# Supported targets: macOS, iOS, Windows, Linux and the web (WebAssembly, Emscripten).
 # Everything is driven from the repository root, see ../CMakeLists.txt.
 
 # dhewm3 used to be configured by pointing CMake at neo/ directly. That still half-works
@@ -559,9 +559,7 @@ set(src_idlib
 	idlib/math/Rotation.cpp
 	idlib/math/Simd.cpp
 	idlib/math/Simd_Generic.cpp
-	idlib/math/Simd_AltiVec.cpp
 	idlib/math/Simd_MMX.cpp
-	idlib/math/Simd_3DNow.cpp
 	idlib/math/Simd_SSE.cpp
 	idlib/math/Simd_SSE2.cpp
 	idlib/math/Simd_SSE3.cpp
