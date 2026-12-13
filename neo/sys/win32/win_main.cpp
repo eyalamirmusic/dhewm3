@@ -35,12 +35,13 @@ This file used to be the host as well as the layer: a WinMain, a second
 `while (1) common->Frame()`, an early console window with its own message pump,
 seventeen wgl entry points for the MFC tools, and the Sys_ functions mixed in
 among them. eacp owns the loop now (sys/eacp/Main.cpp -> Apps::run, and
-sys/eacp/View.cpp for the frame inside it), so what is left here is the layer -
-the same 30-odd entry points sys/posix/posix_main.cpp answers for the macOS
-host, written against Win32 instead:
+sys/eacp/View.cpp for the frame inside it), and the paths, directory listings,
+game DLLs, clipboard, URLs and processes are written once for every host in
+sys/eacp/Sys.cpp. What is left here is what eacp has no word for:
 
-  paths and directory listings, the game DLLs, the clock, the clipboard, the
-  console output and the two ways out of the process.
+  the clock, the console output and its log file, the crash handlers, the
+  registry's Doom 3 install, the ANSI code page the engine's paths are in, and
+  the two ways out of the process.
 
 Three things went rather than moved, and are worth naming because they are
 absences rather than omissions:
@@ -48,12 +49,11 @@ absences rather than omissions:
   - **The early console window.** win_syscon.cpp was a window that showed the
     log before the renderer came up and stayed for Sys_Error to write into.
     posix_main.cpp's Sys_ShowConsole is a no-op and always was; this one is too,
-    and Sys_Error says what it has to say in a message box, because a
+    and Sys_Error says what it has to say in an alert, because a
     /SUBSYSTEM:WINDOWS process has no console to have printed it to.
   - **The wgl pointers, Win_ChoosePixelFormat and Win_GetWindowScalingFactor.**
-    All three were behind ID_ALLOW_TOOLS, which this buildsystem defines
-    nowhere, and all three were OpenGL's or MFC's. There is no OpenGL on this
-    build.
+    All three were for the MFC editors, which are gone, and all three were
+    OpenGL's or MFC's. There is no OpenGL on this build.
   - **setHighDPIMode.** eacp's own event loop calls
     SetProcessDpiAwarenessContext before a window exists, which is earlier than
     this file could.
@@ -61,16 +61,17 @@ absences rather than omissions:
 ===========================================================================
 */
 
+#include <eacp/Core/Utils/Files.h>
+
+#include "sys/eacp/Platform.h"
+
 #include "sys/platform.h"
 #include "idlib/Str.h"
-#include "idlib/containers/StrList.h"
 #include "framework/Common.h"
-#include "framework/CmdSystem.h"
-#include "framework/FileSystem.h"
+#include "framework/FileSystem.h" // MAX_OSPATH
 #include "framework/Licensee.h"
 #include "sys/sys_local.h"
 
-#include "sys/eacp/Platform.h"
 #include "sys/win32/win_local.h"
 
 // idlib/Str.h turns these four into macros - a compile error waiting in any
@@ -85,11 +86,8 @@ absences rather than omissions:
 #include <errno.h>
 #include <float.h>
 #include <fcntl.h>
-#include <direct.h>
 #include <io.h>
 #include <time.h>
-#include <shellapi.h>
-#include <shlobj.h>
 #include <dbghelp.h>
 #include <exception>
 #include <sys/types.h>
@@ -187,7 +185,7 @@ char *Sys_ConsoleInput( void ) {
 =============
 Sys_Error
 
-The message box is not decoration. This is a windowed (/SUBSYSTEM:WINDOWS)
+The alert (Sys_ShowFatalError, eacp's showAlert) is not decoration. This is a windowed (/SUBSYSTEM:WINDOWS)
 process whose stdout is a file, so a fatal error printed and exited would look
 from the outside like the game vanishing on startup for no reason.
 =============
@@ -206,8 +204,7 @@ void Sys_Error( const char *error, ... ) {
 
 	timeEndPeriod( 1 );
 
-	MessageBox( NULL, text, GAME_NAME " - fatal error",
-	            MB_OK | MB_ICONERROR | MB_TASKMODAL | MB_SETFOREGROUND );
+	Sys_ShowFatalError( text );
 
 	// exit() rather than ExitProcess(), so the atexit() that closes the log
 	// still runs. Same reason Posix_Exit ends in exit().
@@ -221,16 +218,11 @@ Sys_Quit
 */
 void Sys_Quit( void ) {
 	timeEndPeriod( 1 );
-	exit( EXIT_SUCCESS );
-}
 
-/*
-==============
-Sys_Mkdir
-==============
-*/
-void Sys_Mkdir( const char *path ) {
-	_mkdir( path );
+	// the process idSysLocal::StartProcess left for after the shutdown, if any
+	Sys_StartExitProcess();
+
+	exit( EXIT_SUCCESS );
 }
 
 /*
@@ -246,18 +238,13 @@ ID_TIME_T Sys_FileTimeStamp( FILE *fp ) {
 
 /*
 ==============
-Sys_Cwd
+WPath2A
+
+A UTF-16 path in the ANSI code page, which is what the engine's narrow paths
+are in: fopen on Windows reads them that way. A path the code page cannot
+spell is given by its 8.3 short name instead, which it always can.
 ==============
 */
-const char *Sys_Cwd( void ) {
-	static char cwd[MAX_OSPATH];
-
-	_getcwd( cwd, sizeof( cwd ) - 1 );
-	cwd[MAX_OSPATH-1] = 0;
-
-	return cwd;
-}
-
 static int WPath2A(char *dst, size_t size, const WCHAR *src) {
 	int len;
 	BOOL default_char = FALSE;
@@ -303,30 +290,33 @@ static int WPath2A(char *dst, size_t size, const WCHAR *src) {
 
 /*
 ==============
-Returns "My Documents"/My Games/dhewm3 directory (or equivalent - "CSIDL_PERSONAL").
-To be used with Sys_GetPath(PATH_SAVE), so savegames, screenshots etc will be
-saved to the users files instead of systemwide.
+Sys_EnginePath
+Sys_FilePath
 
-Based on (with kind permission) Yamagi Quake II's Sys_GetHomeDir()
-
-Returns the number of characters written to dst
+The engine's paths and eacp's, converted at the boundary (sys/eacp/Platform.h).
 ==============
- */
-static int Win_GetHomeDir(char *dst, size_t size)
-{
-	int len;
-	WCHAR profile[MAX_OSPATH];
+*/
+std::string Sys_EnginePath( const eacp::FilePath &path ) {
+	const std::wstring wide = path.wide();
+	char buf[MAX_OSPATH];
 
-	/* Get the path to "My Documents" directory */
-	SHGetFolderPathW(NULL, CSIDL_PERSONAL, NULL, 0, profile);
+	if ( wide.empty() || WPath2A( buf, sizeof( buf ), wide.c_str() ) == 0 ) {
+		return std::string();
+	}
+	return buf;
+}
 
-	len = WPath2A(dst, size, profile);
-	if (len == 0)
-		return 0;
+eacp::FilePath Sys_FilePath( const char *enginePath ) {
+	const int len = MultiByteToWideChar( CP_ACP, 0, enginePath, -1, NULL, 0 );
+	if ( len <= 1 ) {
+		return eacp::FilePath();
+	}
 
-	idStr::Append(dst, size, "/My Games/dhewm3");
+	std::wstring wide( (size_t)len, L'\0' );
+	MultiByteToWideChar( CP_ACP, 0, enginePath, -1, wide.data(), len );
+	wide.resize( (size_t)len - 1 );
 
-	return len;
+	return eacp::FilePath::fromWide( wide );
 }
 
 static int GetRegistryPath(char *dst, size_t size, const WCHAR *subkey, const WCHAR *name) {
@@ -356,304 +346,35 @@ static int GetRegistryPath(char *dst, size_t size, const WCHAR *subkey, const WC
 	return WPath2A(dst, size, w);
 }
 
-bool Sys_GetPath(sysPath_t type, idStr &path) {
+/*
+==============
+Win_FindInstalledDoom3
+
+PATH_BASE's fallback (sys/eacp/Sys.cpp) when the executable's directory has no
+game data: the vanilla Doom 3 CD install, then Steam's.
+==============
+*/
+bool Win_FindInstalledDoom3( std::string &path ) {
 	char buf[MAX_OSPATH];
-	struct _stat st;
-	idStr s;
 
-	switch(type) {
-	case PATH_BASE:
-		// try <path to exe>/base first
-		if (Sys_GetPath(PATH_EXE, path)) {
-			path.StripFilename();
+	// fallback to vanilla doom3 cd install
+	if (GetRegistryPath(buf, sizeof(buf), L"SOFTWARE\\id\\Doom 3", L"InstallPath") > 0) {
+		path = buf;
+		return true;
+	}
 
-			s = path;
-			s.AppendPath(BASE_GAMEDIR);
-			if (_stat(s.c_str(), &st) != -1 && (st.st_mode & _S_IFDIR)) {
-				common->Warning("using path of executable: %s", path.c_str());
-				return true;
-			} else {
-				s = path + "/demo/demo00.pk4";
-				if (_stat(s.c_str(), &st) != -1 && (st.st_mode & _S_IFREG)) {
-					common->Warning("using path of executable (seems to contain demo game data): %s ", path.c_str());
-					return true;
-				}
-			}
+	// fallback to steam doom3 install
+	if (GetRegistryPath(buf, sizeof(buf), L"SOFTWARE\\Valve\\Steam", L"InstallPath") > 0) {
+		idStr steam = buf;
+		steam.AppendPath("steamapps\\common\\doom 3");
 
-			common->Warning("base path '%s' does not exist", s.c_str());
-		}
-
-		// Note: apparently there is no registry entry for the Doom 3 Demo
-
-		// fallback to vanilla doom3 cd install
-		if (GetRegistryPath(buf, sizeof(buf), L"SOFTWARE\\id\\Doom 3", L"InstallPath") > 0) {
-			path = buf;
+		if (eacp::Files::isDirectory(Sys_FilePath(steam.c_str()))) {
+			path = steam.c_str();
 			return true;
 		}
-
-		// fallback to steam doom3 install
-		if (GetRegistryPath(buf, sizeof(buf), L"SOFTWARE\\Valve\\Steam", L"InstallPath") > 0) {
-			path = buf;
-			path.AppendPath("steamapps\\common\\doom 3");
-
-			if (_stat(path.c_str(), &st) != -1 && st.st_mode & _S_IFDIR)
-				return true;
-		}
-
-		common->Warning("vanilla doom3 path not found either");
-
-		return false;
-
-	case PATH_CONFIG:
-	case PATH_SAVE:
-		if (Win_GetHomeDir(buf, sizeof(buf)) < 1) {
-			Sys_Error("ERROR: Couldn't get dir to home path");
-			return false;
-		}
-
-		path = buf;
-		return true;
-
-	case PATH_EXE:
-		GetModuleFileName(NULL, buf, sizeof(buf) - 1);
-		path = buf;
-		path.BackSlashesToSlashes();
-		return true;
 	}
 
 	return false;
-}
-
-/*
-==============
-Sys_ListFiles
-==============
-*/
-int Sys_ListFiles( const char *directory, const char *extension, idStrList &list ) {
-	idStr		search;
-	struct _finddata_t findinfo;
-	intptr_t	findhandle;
-	int			flag;
-
-	if ( !extension) {
-		extension = "";
-	}
-
-	// passing a slash as extension will find directories
-	if ( extension[0] == '/' && extension[1] == 0 ) {
-		extension = "";
-		flag = 0;
-	} else {
-		flag = _A_SUBDIR;
-	}
-
-	sprintf( search, "%s\\*%s", directory, extension );
-
-	// search
-	list.Clear();
-
-	findhandle = _findfirst( search, &findinfo );
-	if ( findhandle == -1 ) {
-		return -1;
-	}
-
-	do {
-		if ( flag ^ ( findinfo.attrib & _A_SUBDIR ) ) {
-			list.Append( findinfo.name );
-		}
-	} while ( _findnext( findhandle, &findinfo ) != -1 );
-
-	_findclose( findhandle );
-
-	return list.Num();
-}
-
-/*
-================
-Sys_GetClipboardData
-================
-*/
-char *Sys_GetClipboardData( void ) {
-	char *data = NULL;
-	char *cliptext;
-
-	if ( OpenClipboard( NULL ) != 0 ) {
-		HANDLE hClipboardData;
-
-		if ( ( hClipboardData = GetClipboardData( CF_TEXT ) ) != 0 ) {
-			if ( ( cliptext = (char *)GlobalLock( hClipboardData ) ) != 0 ) {
-				data = (char *)Mem_Alloc( GlobalSize( hClipboardData ) + 1 );
-				strcpy( data, cliptext );
-				GlobalUnlock( hClipboardData );
-
-				strtok( data, "\n\r\b" );
-			}
-		}
-		CloseClipboard();
-	}
-	return data;
-}
-
-void Sys_FreeClipboardData( char* data ) {
-	Mem_Free( data );
-}
-
-/*
-================
-Sys_SetClipboardData
-================
-*/
-void Sys_SetClipboardData( const char *string ) {
-	HGLOBAL HMem;
-	char *PMem;
-
-	// allocate memory block
-	HMem = (char *)::GlobalAlloc( GMEM_MOVEABLE | GMEM_DDESHARE, strlen( string ) + 1 );
-	if ( HMem == NULL ) {
-		return;
-	}
-	// lock allocated memory and obtain a pointer
-	PMem = (char *)::GlobalLock( HMem );
-	if ( PMem == NULL ) {
-		return;
-	}
-	// copy text into allocated memory block
-	lstrcpy( PMem, string );
-	// unlock allocated memory
-	::GlobalUnlock( HMem );
-	// open Clipboard
-	if ( !OpenClipboard( 0 ) ) {
-		::GlobalFree( HMem );
-		return;
-	}
-	// remove current Clipboard contents
-	EmptyClipboard();
-	// supply the memory handle to the Clipboard
-	SetClipboardData( CF_TEXT, HMem );
-	HMem = 0;
-	// close Clipboard
-	CloseClipboard();
-}
-
-/*
-========================================================================
-
-DLL Loading
-
-========================================================================
-*/
-
-/*
-=====================
-Sys_DLL_Load
-=====================
-*/
-uintptr_t Sys_DLL_Load( const char *dllName ) {
-	HINSTANCE	libHandle;
-	libHandle = LoadLibrary( dllName );
-	if ( libHandle ) {
-		// since we can't have LoadLibrary load only from the specified path, check it did the right thing
-		char loadedPath[ MAX_OSPATH ];
-		GetModuleFileName( libHandle, loadedPath, sizeof( loadedPath ) - 1 );
-		if ( idStr::IcmpPath( dllName, loadedPath ) ) {
-			Sys_Printf( "ERROR: LoadLibrary '%s' wants to load '%s'\n", dllName, loadedPath );
-			Sys_DLL_Unload( (uintptr_t)libHandle );
-			return 0;
-		}
-	} else {
-		DWORD e = GetLastError();
-
-		if ( e ==  0x7E ) {
-			// 0x7E is "The specified module could not be found."
-			// don't print a warning for that error, it's expected
-			// when trying different possible paths for a DLL
-			return 0;
-		}
-
-		if ( e == 0xC1) {
-			// "[193 (0xC1)] is not a valid Win32 application"
-			// probably going to be common. Lets try to be less cryptic.
-			common->Warning( "LoadLibrary( \"%s\" ) Failed ! [%i (0x%X)]\tprobably the DLL is of the wrong architecture, "
-			                 "like x86_64 instead of arm64 (this build of dhewm3 expects %s)",
-			                 dllName, e, e, D3_ARCH );
-			return 0;
-		}
-
-		// for all other errors, print whatever FormatMessage() gives us
-		LPVOID msgBuf = NULL;
-
-		FormatMessage(
-			FORMAT_MESSAGE_ALLOCATE_BUFFER |
-			FORMAT_MESSAGE_FROM_SYSTEM |
-			FORMAT_MESSAGE_IGNORE_INSERTS,
-			NULL,
-			e,
-			MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-			(LPTSTR)&msgBuf,
-			0, NULL);
-
-		common->Warning( "LoadLibrary( \"%s\" ) Failed ! [%i (0x%X)]\t%s", dllName, e, e, msgBuf );
-
-		::LocalFree( msgBuf );
-	}
-	return (uintptr_t)libHandle;
-}
-
-/*
-=====================
-Sys_DLL_GetProcAddress
-=====================
-*/
-void *Sys_DLL_GetProcAddress( uintptr_t dllHandle, const char *procName ) {
-	void * adr = (void*)GetProcAddress((HINSTANCE)dllHandle, procName);
-	if (!adr)
-	{
-		DWORD e = GetLastError();
-		LPVOID msgBuf = NULL;
-
-		FormatMessage(
-			FORMAT_MESSAGE_ALLOCATE_BUFFER |
-			FORMAT_MESSAGE_FROM_SYSTEM |
-			FORMAT_MESSAGE_IGNORE_INSERTS,
-			NULL,
-			e,
-			MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT),
-			(LPTSTR)&msgBuf,
-			0, NULL);
-
-		idStr errorStr = va("[%i (0x%X)]\t%s", e, e, msgBuf);
-
-		if (errorStr.Length())
-			common->Warning("GetProcAddress( %i %s) Failed ! %s", dllHandle, procName, errorStr.c_str());
-
-		::LocalFree(msgBuf);
-	}
-	return adr;
-}
-
-/*
-=====================
-Sys_DLL_Unload
-=====================
-*/
-void Sys_DLL_Unload( uintptr_t dllHandle ) {
-	if ( !dllHandle ) {
-		return;
-	}
-	if ( FreeLibrary( (HINSTANCE)dllHandle ) == 0 ) {
-		int lastError = GetLastError();
-		LPVOID lpMsgBuf;
-		FormatMessage(
-			FORMAT_MESSAGE_ALLOCATE_BUFFER,
-		    NULL,
-			lastError,
-			MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), // Default language
-			(LPTSTR) &lpMsgBuf,
-			0,
-			NULL
-		);
-		Sys_Error( "Sys_DLL_Unload: FreeLibrary failed - %s (%d)", lpMsgBuf, lastError );
-	}
 }
 
 /*
@@ -874,39 +595,18 @@ static void cleanup_output(void) {
 static void redirect_output(void)
 {
 	char path[MAX_PATH];
-	struct _stat st;
 
 	/* DG: use "My Documents/My Games/dhewm3" to write stdout.txt and stderr.txt
 	*     instead of the binary, which might not be writable */
-	Win_GetHomeDir(path, sizeof(path));
+	idStr::Copynz( path, Sys_SavePath(), sizeof(path) );
 
-	if (_stat(path, &st) == -1) {
-		/* oops, "My Documents/My Games/dhewm3" doesn't exist - does My Games/ at least exist? */
-		char myGamesPath[MAX_PATH];
-		char* lastslash;
-		memcpy(myGamesPath, path, MAX_PATH);
-		lastslash = strrchr(myGamesPath, '/');
-		if (lastslash != NULL) {
-			*lastslash = '\0';
-		}
-		if (_stat(myGamesPath, &st) == -1) {
-			/* if My Documents/My Games/ doesn't exist, create it */
-			if( _mkdir(myGamesPath) != 0 && errno != EEXIST ) {
-				char msg[2048];
-				D3_snprintfC99( msg, sizeof(msg), "Failed to create '%s',\n error number is %d (%s).\nPermission problem?",
-				                myGamesPath, errno, strerror(errno) );
-				MessageBox( NULL, msg, "Can't create 'My Games' directory!", MB_OK | MB_ICONERROR );
-				exit(1);
-			}
-		}
-		/* create My Documents/My Games/dhewm3/ */
-		if( _mkdir(path) != 0 && errno != EEXIST ) {
-			char msg[2048];
-			D3_snprintfC99( msg, sizeof(msg), "Failed to create '%s'\n(for savegames, configs and logs),\n error number is %d (%s)\nIs Documents/My Games/ write protected?",
-			                path, errno, strerror(errno) );
-			MessageBox( NULL, msg, "Can't create 'My Games/dhewm3' directory!", MB_OK | MB_ICONERROR );
-			exit(1);
-		}
+	/* create My Documents/My Games/dhewm3/, and My Games/ if need be */
+	if ( !eacp::Files::createDirectories( Sys_FilePath( path ) ) ) {
+		char msg[2048];
+		D3_snprintfC99( msg, sizeof(msg), "Can't create '%s'\n(for savegames, configs and logs).\nIs Documents/My Games/ write protected?",
+		                path );
+		Sys_ShowFatalError( msg );
+		exit(1);
 	}
 
 	FILE *newfp;
@@ -935,7 +635,7 @@ static void redirect_output(void)
 			char msg[2048];
 			D3_snprintfC99( msg, sizeof(msg), "Failed to create '%s',\n error number is %d (%s)\nIs Documents/My Games/dhewm3/\n or dhewm3log.txt write protected?",
 			                stdoutPath, errno, strerror(errno) );
-			MessageBox( NULL, msg, "Can't create dhewm3log.txt!", MB_OK | MB_ICONERROR );
+			Sys_ShowFatalError( msg );
 			exit(1);
 		}
 #endif
@@ -956,7 +656,7 @@ static void redirect_output(void)
 			char msg[2048];
 			D3_snprintfC99( msg, sizeof(msg), "Failed to create '%s',\n error number is %d (%s)\nIs Documents/My Games/dhewm3/ write protected?",
 			                stderrPath, errno, strerror(errno) );
-			MessageBox( NULL, msg, "Can't create stderr.txt!", MB_OK | MB_ICONERROR );
+			Sys_ShowFatalError( msg );
 			exit(1);
 		}
 #endif
@@ -1140,14 +840,9 @@ Win_EarlyInit
 
 Everything that has to be true before eacp opens a window, which is everything
 the first printed line and the first read clock depend on. sys/eacp/Main.cpp
-calls this where the macOS host calls Sys_InitPaths + Posix_InitSignalHandlers,
-and for the same reason: Posix_InitSignalHandlers opens that host's log and
-starts its clock too.
-
-There is no Windows Sys_InitPaths beside it, because there is nothing to
-resolve: Sys_GetPath answers from GetModuleFileName and the registry every time
-it is asked, and unlike the macOS host this one does not have to make any
-directory current for its own game data to be findable.
+calls this after Sys_InitPaths, where the other hosts call
+Posix_InitSignalHandlers, and for the same reason: Posix_InitSignalHandlers
+opens that host's log and starts its clock too.
 ==================
 */
 void Win_EarlyInit( void ) {
@@ -1177,62 +872,4 @@ void Win_EarlyInit( void ) {
 	// Last, because it is the thing that reports on everything above it having
 	// gone wrong, and because it wants the log open to report into.
 	Win_InstallCrashHandlers();
-}
-
-/*
-==================
-idSysLocal::OpenURL
-==================
-*/
-void idSysLocal::OpenURL( const char *url, bool doexit ) {
-	static bool doexit_spamguard = false;
-	HWND wnd;
-
-	if (doexit_spamguard) {
-		common->DPrintf( "OpenURL: already in an exit sequence, ignoring %s\n", url );
-		return;
-	}
-
-	common->Printf("Open URL: %s\n", url);
-
-	if ( !ShellExecute( NULL, "open", url, NULL, NULL, SW_RESTORE ) ) {
-		common->Error( "Could not open url: '%s' ", url );
-		return;
-	}
-
-	wnd = GetForegroundWindow();
-	if ( wnd ) {
-		ShowWindow( wnd, SW_MAXIMIZE );
-	}
-
-	if ( doexit ) {
-		doexit_spamguard = true;
-		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "quit\n" );
-	}
-}
-
-/*
-==================
-idSysLocal::StartProcess
-==================
-*/
-void idSysLocal::StartProcess( const char *exePath, bool doexit ) {
-	TCHAR				szPathOrig[_MAX_PATH];
-	STARTUPINFO			si;
-	PROCESS_INFORMATION	pi;
-
-	ZeroMemory( &si, sizeof(si) );
-	si.cb = sizeof(si);
-
-	strncpy( szPathOrig, exePath, _MAX_PATH );
-	szPathOrig[_MAX_PATH-1] = 0;
-
-	if( !CreateProcess( NULL, szPathOrig, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ) ) {
-		common->Error( "Could not start process: '%s' ", szPathOrig );
-	    return;
-	}
-
-	if ( doexit ) {
-		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "quit\n" );
-	}
 }

@@ -2,23 +2,26 @@
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/AppEnvironment.h>
+#include <eacp/Core/Process/Process.h>
 #include <eacp/Core/Utils/FilePath.h>
+#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/StdPath.h>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <string>
 
 #if defined(_WIN32)
-	#define WIN32_LEAN_AND_MEAN
+	#ifndef WIN32_LEAN_AND_MEAN // the buildsystem defines it too
+		#define WIN32_LEAN_AND_MEAN
+	#endif
 	#include <windows.h>
-#elif !defined(__EMSCRIPTEN__)
-	#include <spawn.h>
-	#include <unistd.h>
 #endif
 
 #include "sys/platform.h"
@@ -27,10 +30,6 @@
 #include "framework/CVarSystem.h"
 #include "sys/sys_public.h"
 #include "sys/sys_imgui.h"
-
-#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
-extern char** environ;
-#endif
 
 namespace dhewm3::GameData
 {
@@ -263,6 +262,7 @@ Source currentSource = Source::found;
 #if defined(_WIN32)
 // The process id of the copy that restart() is replacing, for the new copy.
 constexpr auto restartingCopyVariable = L"DHEWM3_RESTARTED_FROM";
+constexpr auto restartingCopyVariableUtf8 = "DHEWM3_RESTARTED_FROM";
 #endif
 
 #if !defined(__EMSCRIPTEN__)
@@ -278,74 +278,41 @@ void relaunchOnExit()
     restartWanted = false;
 
     const auto& args = eacp::Apps::getAppEnvironment().commandLineArgs;
-    auto exe = idStr {};
-    Sys_GetPath(PATH_EXE, exe);
+    auto options = eacp::Processes::ProcessOptions {};
+
+    // Started on its own, so it outlives this copy, which exits right after.
+    options.detached = true;
 
 #if defined(__APPLE__)
-    // PATH_EXE is the bundle. Started through Launch Services rather than by
-    // exec, so it is a proper app again - in the Dock, brought to the front -
-    // and -n because this copy is still running while it does.
-    auto argv = std::vector<std::string> {"/usr/bin/open", "-n", exe.c_str()};
+    // The bundle. Started through Launch Services rather than by exec, so it is
+    // a proper app again - in the Dock, brought to the front - and -n because
+    // this copy is still running while it does.
+    options.executable = "/usr/bin/open";
+    options.arguments = {"-n", eacp::Files::applicationPath().str()};
 
     if (args.size() > 1)
-    {
-        argv.push_back("--args");
-
-        for (std::size_t i = 1; i < args.size(); ++i)
-            argv.push_back(args[i]);
-    }
-
-    auto pointers = std::vector<char*> {};
-
-    for (auto& argument: argv)
-        pointers.push_back(argument.data());
-
-    pointers.push_back(nullptr);
-
-    auto pid = pid_t {};
-
-    if (posix_spawn(&pid, pointers[0], nullptr, nullptr, pointers.data(), environ) != 0)
-        fprintf(stderr, "dhewm3: could not start again (%s)\n", exe.c_str());
-#elif defined(_WIN32)
-    wchar_t module[MAX_PATH * 4] = {};
-    GetModuleFileNameW(nullptr, module, (DWORD) (sizeof(module) / sizeof(module[0])));
-
-    auto commandLine = std::wstring {GetCommandLineW()};
-
-    // Inherited by the new copy, which waits for this one to be gone before
-    // its event loop starts (waitForRestartingCopy).
-    SetEnvironmentVariableW(restartingCopyVariable,
-                            std::to_wstring(GetCurrentProcessId()).c_str());
-
-    auto startup = STARTUPINFOW {};
-    startup.cb = sizeof(startup);
-    auto process = PROCESS_INFORMATION {};
-
-    if (CreateProcessW(module, commandLine.data(), nullptr, nullptr, FALSE, 0, nullptr,
-                       nullptr, &startup, &process))
-    {
-        CloseHandle(process.hThread);
-        CloseHandle(process.hProcess);
-    }
-    (void) args;
+        options.arguments.push_back("--args");
 #else
-    // The same executable in place of this process.
-    auto argv = std::vector<std::string> {exe.c_str()};
+    // The same executable, with the same arguments.
+    options.executable = eacp::Files::executablePath().str();
+#endif
 
     for (std::size_t i = 1; i < args.size(); ++i)
-        argv.push_back(args[i]);
+        options.arguments.push_back(args[i]);
 
-    auto pointers = std::vector<char*> {};
-
-    for (auto& argument: argv)
-        pointers.push_back(argument.data());
-
-    pointers.push_back(nullptr);
+#if defined(_WIN32)
+    // The new copy waits for this one to be gone before its event loop starts
+    // (waitForRestartingCopy).
+    options.environment.push_back(
+        {restartingCopyVariableUtf8, std::to_string(GetCurrentProcessId())});
+#endif
 
     fflush(nullptr);
-    execv(pointers[0], pointers.data());
-    fprintf(stderr, "dhewm3: could not start again (%s)\n", exe.c_str());
-#endif
+
+    auto process = eacp::Processes::Process {std::move(options)};
+
+    if (!process.launched())
+        fprintf(stderr, "dhewm3: could not start again\n");
 }
 #endif
 } // namespace

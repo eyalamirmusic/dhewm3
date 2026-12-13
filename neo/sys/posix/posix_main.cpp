@@ -26,15 +26,21 @@ If you have questions concerning this license or the applicable additional terms
 ===========================================================================
 */
 
+/*
+The POSIX hosts' half of the Sys_ layer (macOS, iOS, Linux and the web) - what
+eacp has no word for: the precise clock, the crash signals and their
+backtrace, the terminal the game was started from, and the log beside it.
+Everything the hosts share beyond that is in sys/eacp/Sys.cpp.
+*/
+
+#include <eacp/Core/Utils/Files.h>
+
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <errno.h>
-#include <dirent.h>
+#include <limits.h>
 #include <unistd.h>
-#include <sys/mman.h>
 #include <sys/time.h>
-#include <pwd.h>
-#include <dlfcn.h>
 #include <termios.h>
 #include <signal.h>
 #include <fcntl.h>
@@ -47,6 +53,7 @@ If you have questions concerning this license or the applicable additional terms
 #include "framework/Licensee.h"
 #include "sys/sys_local.h"
 
+#include "sys/eacp/Platform.h"
 #include "sys/posix/posix_public.h"
 
 
@@ -84,7 +91,6 @@ idCVar com_pid( "com_pid", "0", CVAR_INTEGER | CVAR_INIT | CVAR_SYSTEM, "process
 // exit - quit - error --------------------------------------------------------
 
 static int set_exit = 0;
-static char exit_spawn[ 1024 ] = { 0 };
 
 static FILE* consoleLog = NULL;
 void Sys_VPrintf(const char *msg, va_list arg);
@@ -109,9 +115,7 @@ void Posix_Exit(int ret) {
 	}
 
 	// process spawning. it's best when it happens after everything has shut down
-	if ( exit_spawn[0] ) {
-		Sys_DoStartProcess( exit_spawn, false );
-	}
+	Sys_StartExitProcess();
 
 	if(consoleLog != NULL) {
 		fclose(consoleLog);
@@ -145,37 +149,6 @@ void Posix_SetExit(int ret) {
 }
 
 /*
-===============
-Posix_SetExitSpawn
-set the process to be spawned when we quit
-===============
-*/
-void Posix_SetExitSpawn( const char *exeName ) {
-	idStr::Copynz( exit_spawn, exeName, 1024 );
-}
-
-/*
-==================
-idSysLocal::StartProcess
-if !quit, start the process asap
-otherwise, push it for execution at exit
-(i.e. let complete shutdown of the game and freeing of resources happen)
-NOTE: might even want to add a small delay?
-==================
-*/
-void idSysLocal::StartProcess( const char *exeName, bool quit ) {
-	if ( quit ) {
-		common->DPrintf( "Sys_StartProcess %s (delaying until final exit)\n", exeName );
-		Posix_SetExitSpawn( exeName );
-		cmdSystem->BufferCommandText( CMD_EXEC_APPEND, "quit\n" );
-		return;
-	}
-
-	common->DPrintf( "Sys_StartProcess %s\n", exeName );
-	Sys_DoStartProcess( exeName );
-}
-
-/*
 ================
 Sys_Quit
 ================
@@ -185,101 +158,13 @@ void Sys_Quit(void) {
 }
 
 /*
-================
-Sys_Mkdir
-================
-*/
-void Sys_Mkdir( const char *path ) {
-	mkdir(path, 0777);
-}
-
-/*
-================
-Sys_ListFiles
-================
-*/
-int Sys_ListFiles( const char *directory, const char *extension, idStrList &list ) {
-	struct dirent *d;
-	DIR *fdir;
-	bool dironly = false;
-	char search[MAX_OSPATH];
-	struct stat st;
-	bool debug;
-
-	list.Clear();
-
-	debug = cvarSystem->GetCVarBool( "fs_debug" );
-
-	if (!extension)
-		extension = "";
-
-	// passing a slash as extension will find directories
-	if (extension[0] == '/' && extension[1] == 0) {
-		extension = "";
-		dironly = true;
-	}
-
-	// search
-	// NOTE: case sensitivity of directory path can screw us up here
-	if ((fdir = opendir(directory)) == NULL) {
-		if (debug) {
-			common->Printf("Sys_ListFiles: opendir %s failed\n", directory);
-		}
-		return -1;
-	}
-
-	while ((d = readdir(fdir)) != NULL) {
-		idStr::snPrintf(search, sizeof(search), "%s/%s", directory, d->d_name);
-		if (stat(search, &st) == -1)
-			continue;
-		if (!dironly) {
-			idStr look(search);
-			idStr ext;
-			look.ExtractFileExtension(ext);
-			if (extension[0] != '\0' && ext.Icmp(&extension[1]) != 0) {
-				continue;
-			}
-		}
-		if ((dironly && !(st.st_mode & S_IFDIR)) ||
-			(!dironly && (st.st_mode & S_IFDIR)))
-			continue;
-
-		list.Append(d->d_name);
-	}
-
-	closedir(fdir);
-
-	if ( debug ) {
-		common->Printf( "Sys_ListFiles: %d entries in %s\n", list.Num(), directory );
-	}
-
-	return list.Num();
-}
-
-/*
-================
-Posix_Cwd
-================
-*/
-const char *Posix_Cwd( void ) {
-	static char cwd[MAX_OSPATH];
-
-	if (getcwd( cwd, sizeof( cwd ) - 1 ))
-		cwd[MAX_OSPATH-1] = 0;
-	else
-		cwd[0] = 0;
-
-	return cwd;
-}
-
-/*
 =================
 Sys_Init
 =================
 */
 void Sys_Init( void ) {
 	if(consoleLog != NULL)
-		common->Printf("Logging console output to %s/dhewm3log.txt\n", Posix_GetSavePath());
+		common->Printf("Logging console output to %s/dhewm3log.txt\n", Sys_SavePath());
 
 	Posix_InitConsoleInput();
 	com_pid.SetInteger( getpid() );
@@ -288,68 +173,14 @@ void Sys_Init( void ) {
 }
 
 /*
-=================
-Posix_Shutdown
-=================
+===============
+Sys_Shutdown
+===============
 */
-void Posix_Shutdown( void ) {
+void Sys_Shutdown( void ) {
 	for ( int i = 0; i < COMMAND_HISTORY; i++ ) {
 		history[ i ].Clear();
 	}
-}
-
-/*
-=================
-Sys_DLL_Load
-TODO: OSX - use the native API instead? NSModule
-=================
-*/
-uintptr_t Sys_DLL_Load( const char *path ) {
-	void* ret = dlopen( path, RTLD_NOW );
-	if (ret == NULL) {
-		// dlopen() failed - this might be ok (we tried one possible path and the next will work)
-		// or it might be worth warning about (the lib existed but still couldn't be loaded,
-		// maybe a missing symbol or permission problems)
-		// unfortunately we only get a string from dlerror(), not some distinctive error code..
-		// so use try to open() the file to get a better idea what went wrong
-
-		int fd = open(path, O_RDONLY);
-		if (fd < 0) { // couldn't open file for reading either
-			int e = errno;
-			if(e != ENOENT) {
-				// it didn't fail because the file doesn't exist - log it, might be interesting (=> likely permission problem)
-				common->Warning("Failed to load lib '%s'! Reason: %s ( %s )\n", path, dlerror(), strerror(e));
-			}
-		} else {
-			// file could be opened, so it exists => log just dlerror()
-			close(fd);
-			common->Warning("Failed to load lib '%s' even though it exists and is readable! Reason: %s\n", path, dlerror());
-		}
-	}
-	return (uintptr_t)ret;
-}
-
-/*
-=================
-Sys_DLL_GetProcAddress
-=================
-*/
-void* Sys_DLL_GetProcAddress( uintptr_t handle, const char *sym ) {
-	const char *error;
-	void *ret = dlsym( (void *)handle, sym );
-	if ((error = dlerror()) != NULL)  {
-		Sys_Printf( "dlsym '%s' failed: %s\n", sym, error );
-	}
-	return ret;
-}
-
-/*
-=================
-Sys_DLL_Unload
-=================
-*/
-void Sys_DLL_Unload( uintptr_t handle ) {
-	dlclose( (void *)handle );
 }
 
 /*
@@ -366,10 +197,6 @@ ID_TIME_T Sys_FileTimeStamp(FILE * fp) {
 	fstat(fileno(fp), &st);
 	return st.st_mtime;
 }
-
-// The three Sys_*ClipboardData are in sys/osx/macosx_misc.mm since step 5. They
-// were here on SDL_GetClipboardText; NSPasteboard needs Objective-C, and this
-// file is deliberately window-system-free.
 
 /*
 ================
@@ -409,6 +236,28 @@ int Sys_GetDriveFreeSpace( const char *path ) {
 	return 1000 * 1024;
 }
 
+#if defined(__linux__) && !defined(__EMSCRIPTEN__)
+/*
+================
+Sys_GetSystemRam
+returns in megabytes. Apple's is in sys/eacp/Platform-Apple.mm, the page's in
+sys/web/web_main.cpp.
+================
+*/
+int Sys_GetSystemRam( void ) {
+	long count = sysconf( _SC_PHYS_PAGES );
+	long pageSize = sysconf( _SC_PAGE_SIZE );
+
+	if ( count == -1 || pageSize == -1 ) {
+		return 1024;
+	}
+
+	int mb = (int)( (double)count * (double)pageSize / ( 1024 * 1024 ) );
+	// round to the nearest 16Mb
+	return ( mb + 8 ) & ~15;
+}
+#endif
+
 // ---------- Time Stuff -------------
 
 // D3_CpuPause() abstracts a CPU pause instruction, to make busy waits a bit less power-hungry
@@ -418,8 +267,6 @@ int Sys_GetDriveFreeSpace( const char *path ) {
     #define D3_CpuPause() asm volatile("pause")
   #elif defined(__aarch64__) || (defined(__ARM_ARCH) && __ARM_ARCH >= 7) || defined(__ARM_ARCH_6K__)
     #define D3_CpuPause() asm volatile("yield")
-  #elif defined(__powerpc__) || defined(__powerpc64__)
-    #define D3_CpuPause() asm volatile("or 27,27,27")
   #elif defined(__riscv) && __riscv_xlen == 64
     #define D3_CpuPause() asm volatile(".insn i 0x0F, 0, x0, x0, 0x010");
   #endif
@@ -608,84 +455,6 @@ static void CrashPrintf(const char* msg, ...)
 	va_end( argptr );
 }
 
-#ifdef D3_HAVE_LIBBACKTRACE
-// non-ancient versions of GCC and clang include libbacktrace
-// for ancient versions it can be built from https://github.com/ianlancetaylor/libbacktrace
-#include <backtrace.h>
-#include <cxxabi.h> // for demangling C++ symbols
-
-static struct backtrace_state *bt_state = NULL;
-
-static void bt_error_callback( void *data, const char *msg, int errnum )
-{
-	CrashPrintf("libbacktrace ERROR: %d - %s\n", errnum, msg);
-}
-
-static void bt_syminfo_callback( void *data, uintptr_t pc, const char *symname,
-								 uintptr_t symval, uintptr_t symsize )
-{
-	if (symname != NULL) {
-		int status;
-		// FIXME: sucks that __cxa_demangle() insists on using malloc().. but so does printf()
-		char* name = abi::__cxa_demangle(symname, NULL, NULL, &status);
-		if (name != NULL) {
-			symname = name;
-		}
-		CrashPrintf("  %zu %s\n", pc, symname);
-		free(name);
-	} else {
-		CrashPrintf("  %zu (unknown symbol)\n", pc);
-	}
-}
-
-static int bt_pcinfo_callback( void *data, uintptr_t pc, const char *filename, int lineno, const char *function )
-{
-	if (data != NULL) {
-		int* hadInfo = (int*)data;
-		*hadInfo = (function != NULL);
-	}
-
-	if (function != NULL) {
-		int status;
-		// FIXME: sucks that __cxa_demangle() insists on using malloc()..
-		char* name = abi::__cxa_demangle(function, NULL, NULL, &status);
-		if (name != NULL) {
-			function = name;
-		}
-
-		const char* fileNameNeo = strstr(filename, "/neo/");
-		if (fileNameNeo != NULL) {
-			filename = fileNameNeo+1; // I want "neo/bla/blub.cpp:42"
-		}
-		CrashPrintf("  %zu %s:%d %s\n", pc, filename, lineno, function);
-		free(name);
-	}
-
-	return 0;
-}
-
-static void bt_error_dummy( void *data, const char *msg, int errnum )
-{
-	//CrashPrintf("ERROR-DUMMY: %d - %s\n", errnum, msg);
-}
-
-static int bt_simple_callback(void *data, uintptr_t pc)
-{
-	int pcInfoWorked = 0;
-	// if this fails, the executable doesn't have debug info, that's ok (=> use bt_error_dummy())
-	backtrace_pcinfo(bt_state, pc, bt_pcinfo_callback, bt_error_dummy, &pcInfoWorked);
-	if (!pcInfoWorked) { // no debug info? use normal symbols instead
-		// yes, it would be easier to call backtrace_syminfo() in bt_pcinfo_callback() if function == NULL,
-		// but some libbacktrace versions (e.g. in Ubuntu 18.04's g++-7) don't call bt_pcinfo_callback
-		// at all if no debug info was available - which is also the reason backtrace_full() can't be used..
-		backtrace_syminfo(bt_state, pc, bt_syminfo_callback, bt_error_callback, NULL);
-	}
-
-	return 0;
-}
-
-#endif
-
 static void signalhandlerCrash(int sig)
 {
 	const char* name = "";
@@ -699,14 +468,7 @@ static void signalhandlerCrash(int sig)
 	//       (could use backtrace_symbols_fd() then)
 	CrashPrintf("\n\nLooks like %s crashed with signal %s (%d) - sorry!\n", ENGINE_VERSION, name, sig);
 
-#ifdef D3_HAVE_LIBBACKTRACE
-	if (bt_state != NULL) {
-		int skip = 1; // skip this function in backtrace
-		backtrace_simple(bt_state, skip, bt_simple_callback, bt_error_callback, NULL);
-	} else {
-		CrashPrintf("(No backtrace because libbacktrace state is NULL)\n");
-	}
-#elif defined(D3_HAVE_BACKTRACE)
+#if defined(D3_HAVE_BACKTRACE)
 	// this is partly based on Yamagi Quake II code
 	void* array[128];
 	int size = backtrace(array, sizeof(array)/sizeof(array[0]));
@@ -717,8 +479,6 @@ static void signalhandlerCrash(int sig)
 	for(int i = 0; i < size; i++) {
 		CrashPrintf("  %s\n", strings[i]);
 	}
-
-	CrashPrintf("\n(Sorry it's not overly useful, build with libbacktrace support to get function names)\n");
 
 	free(strings);
 
@@ -772,33 +532,6 @@ static void installSigHandler(int sig, int flags, void (*handler)(int))
 	sigaction(sig, &sigact, NULL);
 }
 
-static bool dirExists(const char* dirPath)
-{
-	struct stat buf = {};
-	if(stat(dirPath, &buf) == 0) {
-		return (buf.st_mode & S_IFMT) == S_IFDIR;
-	}
-	return false;
-}
-
-static bool createPathRecursive(char* path)
-{
-	if(!dirExists(path)) {
-		char* lastDirSep = strrchr(path, '/');
-		if(lastDirSep != NULL) {
-			*lastDirSep = '\0'; // cut off last part of the path and try first with parent directory
-			bool ok = createPathRecursive(path);
-			*lastDirSep = '/'; // restore path
-			// if parent dir was successfully created (or already existed), create this dir
-			if(ok && mkdir(path, 0755) == 0) {
-				return true;
-			}
-		}
-		return false;
-	}
-	return true;
-}
-
 void Posix_InitSignalHandlers( void )
 {
 	Posix_InitTime(); // the base time for Sys_MillisecondsPrecise() should be set very early
@@ -807,12 +540,6 @@ void Posix_InitSignalHandlers( void )
 	// A page has no signals to catch, and a log file in its in-memory file
 	// system would be memory nobody can read: the console is the browser's.
 	return;
-#endif
-
-#ifdef D3_HAVE_LIBBACKTRACE
-	// can't use idStr here and thus can't use Sys_GetPath(PATH_EXE) => added Posix_GetExePath()
-	const char* exePath = Posix_GetExePath();
-	bt_state = backtrace_create_state(exePath[0] ? exePath : NULL, 0, bt_error_callback, NULL);
 #endif
 
 	for(int i=0; i<sizeof(crashSigs)/sizeof(crashSigs[0]); ++i)
@@ -825,7 +552,8 @@ void Posix_InitSignalHandlers( void )
 
 	// this is also a good place to open dhewm3log.txt for Sys_VPrintf()
 
-	const char* savePath = Posix_GetSavePath();
+	// can't use idStr here and thus can't use Sys_GetPath(PATH_SAVE) => Sys_SavePath()
+	const char* savePath = Sys_SavePath();
 	size_t savePathLen = strlen(savePath);
 	if(savePathLen > 0 && savePathLen < PATH_MAX) {
 		char logPath[PATH_MAX] = {};
@@ -834,7 +562,7 @@ void Posix_InitSignalHandlers( void )
 		}
 		memcpy(logPath, savePath, savePathLen);
 		logPath[savePathLen] = '\0';
-		if(!createPathRecursive(logPath)) {
+		if(!eacp::Files::createDirectories(logPath)) {
 			printf("WARNING: Couldn't create save path '%s'!\n", logPath);
 			return;
 		}
@@ -867,7 +595,7 @@ void Posix_InitSignalHandlers( void )
 		}
 
 	} else {
-		printf("WARNING: Posix_GetSavePath() returned path with invalid length '%zd'!\n", savePathLen);
+		printf("WARNING: Sys_SavePath() returned path with invalid length '%zd'!\n", savePathLen);
 	}
 }
 
@@ -1356,12 +1084,15 @@ Sys_Error
 */
 void Sys_Error(const char *error, ...) {
 	va_list argptr;
+	char text[4096];
 
-	Sys_Printf( "Sys_Error: " );
 	va_start( argptr, error );
-	Sys_DebugVPrintf( error, argptr );
+	idStr::vsnPrintf( text, sizeof( text ), error, argptr );
 	va_end( argptr );
-	Sys_Printf( "\n" );
+
+	Sys_Printf( "Sys_Error: %s\n", text );
+
+	Sys_ShowFatalError( text );
 
 	Posix_Exit( EXIT_FAILURE );
 }

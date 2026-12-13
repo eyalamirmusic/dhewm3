@@ -15,15 +15,15 @@ int main(int argc, char** argv)
 	// gone, before the log is opened and before eacp's loop starts (GameData.h).
 	dhewm3::GameData::waitForRestartingCopy();
 
-	// Before anything reads a path or prints a line. The two hosts spell this
-	// differently and Platform.h says why: on macOS the paths have to be
-	// resolved first, because Posix_InitSignalHandlers opens its crash log next
-	// to the executable and the file system is built on PATH_BASE; on Windows
-	// nothing has to be resolved and what has to be opened is the log.
+	// Before anything reads a path or prints a line: the paths first, because
+	// the log is opened in PATH_SAVE and the file system is built on
+	// PATH_BASE; then the log, the clock and the crash handlers, which each
+	// host spells its own way.
+	Sys_InitPaths();
+
 #ifdef _WIN32
 	Win_EarlyInit();
 #else
-	Sys_InitPaths();
 	Posix_InitSignalHandlers();
 #endif
 

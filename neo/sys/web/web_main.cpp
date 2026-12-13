@@ -1,14 +1,15 @@
 /*
 ===========================================================================
 
-dhewm 3 on eacp - the browser's half of what sys/linux/linux_main.cpp is on
-Linux: where the game's files live, how much memory there is, the clipboard,
-and opening a URL.
+dhewm 3 on eacp - what only a page has to say on the Sys_ side: how much
+memory there is, the sound while the page is blocked, the browser's storage,
+and choosing the game data, which reloads the page.
 
-Everything else on the Sys_ side is sys/posix/ (with its __EMSCRIPTEN__
-branches: no terminal, no signals, no sleeping, an exit that ends the
-runtime), and the window, the input, the GPU and the main loop are eacp's
-(sys/eacp/Main.cpp), as on the other hosts.
+The rest of the Sys_ side is sys/eacp/Sys.cpp, shared with every host (the
+paths are there: /dhewm3 and /home/web_user/dhewm3), and sys/posix/ (with
+its __EMSCRIPTEN__ branches: no terminal, no signals, no sleeping, an exit
+that ends the runtime). The window, the input, the GPU and the main loop are
+eacp's (sys/eacp/Main.cpp), as on the other hosts.
 
 A page's file system is Emscripten's in-memory one: empty at the start, and
 gone on a reload. The game data is the demo sys/eacp/DemoData.cpp streams into
@@ -25,63 +26,17 @@ player's own Doom 3 is kept in the Origin Private File System.
 
 #include <stdlib.h>
 #include <string.h>
-#include <sys/stat.h>
-
-#include <string>
 
 #include <emscripten.h>
 #include <emscripten/heap.h>
 
-#include <eacp/Core/App/Clipboard.h>
-
-#include "sys/eacp/Platform.h"
-
 #include "sys/platform.h"
 #include "idlib/Str.h"
 #include "framework/Common.h"
-#include "framework/CmdSystem.h"
 #include "framework/CVarSystem.h"
-#include "sys/sys_local.h"
-#include "sys/posix/posix_public.h"
+#include "sys/sys_public.h"
 
-static const char base_path[] = "/dhewm3";
-static const char exe_path[] = "/dhewm3/dhewm3";
-static const char save_path[] = "/home/web_user/dhewm3";
-
-const char* Posix_GetExePath() {
-	return exe_path;
-}
-
-const char* Posix_GetSavePath() {
-	return save_path;
-}
-
-bool Sys_GetPath(sysPath_t type, idStr &path) {
-	switch(type) {
-	case PATH_BASE:
-		path = base_path;
-		return true;
-
-	case PATH_CONFIG:
-	case PATH_SAVE:
-		path = save_path;
-		return true;
-
-	case PATH_EXE:
-		path = exe_path;
-		return true;
-	}
-
-	return false;
-}
-
-void Sys_InitPaths( void ) {
-	mkdir( base_path, 0777 );
-	mkdir( "/home/web_user", 0777 );
-	mkdir( save_path, 0777 );
-}
-
-// sys/web/Storage.js, which mounts save_path from the browser's storage
+// sys/web/Storage.js, which mounts the save path from the browser's storage
 // before main() and saves it back when this asks.
 extern "C" void dhewm3_storage_save_soon( void );
 
@@ -161,15 +116,6 @@ void Sys_FadeOutSoundWhileBlocked( void ) {
 	// fade out, then once unblocked: silent for long enough to drain what
 	// was queued before (s_mixAhead, 120 ms on the web), then fade in
 	dhewm3_fade_out_sound_while_blocked( 100, 200, 300 );
-}
-
-/*
-===============
-Sys_Shutdown
-===============
-*/
-void Sys_Shutdown( void ) {
-	Posix_Shutdown();
 }
 
 /*
@@ -314,61 +260,4 @@ void Sys_SwitchGameData( const char *to ) {
 	if ( Sys_CanSwitchGameData( to ) ) {
 		dhewm3_reload_with_game_data( "demo" );
 	}
-}
-
-/*
-==================
-Sys_DoStartProcess
-
-There are no processes to start in a page.
-==================
-*/
-void Sys_DoStartProcess( const char *exeName, bool dofork ) {
-	(void)dofork;
-	common->Printf( "Sys_DoStartProcess: cannot start '%s' in the browser\n", exeName );
-}
-
-/*
-==================
-idSysLocal::OpenURL
-
-A new tab. The engine's own "quit after opening it" is not honoured: in a page
-that would only end the game behind the tab it just opened.
-==================
-*/
-void idSysLocal::OpenURL( const char *url, bool doexit ) {
-	(void)doexit;
-	common->Printf( "Open URL: %s\n", url );
-	EM_ASM( { window.open( UTF8ToString( $0 ), '_blank', 'noopener' ); }, url );
-}
-
-/*
-==================
-Sys_GetClipboardData
-Sys_FreeClipboardData
-Sys_SetClipboardData
-
-eacp's clipboard, which on the web has no backend yet: it reads empty and
-copies nothing, and every caller copes with that.
-==================
-*/
-char *Sys_GetClipboardData( void ) {
-	std::string text = eacp::Clipboard::getText();
-
-	if ( text.empty() ) {
-		return NULL;
-	}
-
-	char *data = (char *)Mem_Alloc( text.size() + 1 );
-	memcpy( data, text.c_str(), text.size() + 1 );
-
-	return data;
-}
-
-void Sys_FreeClipboardData( char *data ) {
-	Mem_Free( data );
-}
-
-void Sys_SetClipboardData( const char *string ) {
-	eacp::Clipboard::copyText( string );
 }

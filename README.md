@@ -13,13 +13,15 @@ OpenGL. Its step-by-step record lives in git history at `git show b2212f9:plan.m
 
 | Platform | Renderer | Sys_ layer | Status |
 | -------- | -------- | ---------- | ------ |
-| macOS 11.0+ (arm64, x86_64, universal) | Metal | `sys/posix/` + `sys/eacp/Platform.mm` | supported, tested; not built by CI |
+| macOS 11.0+ (arm64, x86_64, universal) | Metal | `sys/posix/` + `sys/eacp/Platform-Apple.mm` | supported, tested; not built by CI |
 | Windows 10+ (x86_64, arm64) | Direct3D 12 | `sys/win32/` | supported, tested; not built by CI |
-| Linux (X11 or Wayland) | Vulkan | `sys/posix/` + `sys/linux/` | supported, tested; not built by CI |
+| Linux (X11 or Wayland) | Vulkan | `sys/posix/` | supported, tested; not built by CI |
 | Web (wasm32, Emscripten) | WebGPU | `sys/posix/` + `sys/web/` | built and deployed by CI |
 
-eacp owns the window, the input, the GPU and the main loop on all four; only the Sys_
-layer underneath differs. CI ([.github/workflows/pages.yml](.github/workflows/pages.yml))
+eacp owns the window, the input, the GPU and the main loop on all four, and
+`sys/eacp/Sys.cpp` is the Sys_ layer they share on top of it (paths, directories, game
+libraries, clipboard, URLs, processes, the fatal-error alert); only what eacp has no
+word for (the clock, crash handlers, the terminal, sockets) differs per platform. CI ([.github/workflows/pages.yml](.github/workflows/pages.yml))
 builds only the web version and publishes it to GitHub Pages; the native builds are not
 built by CI. Any other platform is rejected at configure time.
 

@@ -1,6 +1,7 @@
 #include "View.h"
 
 #include "Input.h"
+#include "Platform.h"
 
 #ifdef D3_IOS
 #include "../ios/IOSHost.h"
@@ -174,6 +175,11 @@ void View::startEngine()
 
 void View::update(Threads::FrameTime)
 {
+    // Sys_Error turns the loop while its alert is up, which would run the
+    // frame of an engine that has just failed.
+    if (Sys_IsShowingFatalError())
+        return;
+
     // Where the picture goes in the window, re-measured. The window cannot be
     // resized to r_mode, but the user can resize it to anything, and a drag of
     // the corner is the one thing that moves the fit GLimp_UpdateWindowSize
@@ -210,6 +216,9 @@ void View::render(GPU::Frame& frame)
     if (IOS::suspended())
         return;
 #endif
+
+    if (Sys_IsShowingFatalError())
+        return;
 
     // The engine's frame *is* a frame, which is why this is not in update().
     //
