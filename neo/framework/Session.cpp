@@ -2667,7 +2667,7 @@ void idSessionLocal::UpdateScreen( bool outOfSequence ) {
 idSessionLocal::Frame
 ===============
 */
-extern bool CheckOpenALDeviceAndRecoverIfNeeded();
+extern bool CheckSoundDeviceAndRecoverIfNeeded();
 extern int g_screenshotFormat;
 void idSessionLocal::Frame() {
 	D3P_ScopedCPUSample(Session_Frame);
@@ -2679,7 +2679,7 @@ void idSessionLocal::Frame() {
 	// DG: periodically check if sound device is still there and try to reset it if not
 	//     (calling this from idSoundSystem::AsyncUpdate(), which runs in a separate thread
 	//      by default, causes a deadlock when calling idCommon->Warning())
-	CheckOpenALDeviceAndRecoverIfNeeded();
+	CheckSoundDeviceAndRecoverIfNeeded();
 
 	// Editors that completely take over the game
 	if ( com_editorActive && ( com_editors & ( EDITOR_RADIANT | EDITOR_GUI ) ) ) {

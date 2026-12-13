@@ -292,10 +292,6 @@ idSoundSample::idSoundSample() {
 	objectMemSize = 0;
 	nonCacheData = NULL;
 	amplitudeData = NULL;
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	openalBuffer = 0;
-#endif
-	hardwareBuffer = false;
 	defaultSound = false;
 	onDemand = false;
 	purged = false;
@@ -342,10 +338,8 @@ void idSoundSample::MakeDefault( void ) {
 	objectInfo.nChannels = 1;
 	objectInfo.wBitsPerSample = 16;
 	objectInfo.nSamplesPerSec = 44100;
-#ifdef D3_SOUND_SOFTWARE_MIXER
 	// the software mixer plays it through the decoder, which needs to know the format
 	objectInfo.wFormatTag = WAVE_FORMAT_TAG_PCM;
-#endif
 
 	objectSize = MIXBUFFER_SAMPLES * 2;
 	objectMemSize = objectSize * sizeof( short );
@@ -360,23 +354,6 @@ void idSoundSample::MakeDefault( void ) {
 		ncd[i*2+0] = sample;
 		ncd[i*2+1] = sample;
 	}
-
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	alGetError();
-	alGenBuffers( 1, &openalBuffer );
-	if ( alGetError() != AL_NO_ERROR ) {
-		common->Error( "idSoundCache: error generating OpenAL hardware buffer" );
-	}
-
-	alGetError();
-	alBufferData( openalBuffer, objectInfo.nChannels==1?AL_FORMAT_MONO16:AL_FORMAT_STEREO16, nonCacheData, objectMemSize, objectInfo.nSamplesPerSec );
-	if ( alGetError() != AL_NO_ERROR ) {
-		common->Warning( "idSoundCache: error loading data into OpenAL hardware buffer" );
-		hardwareBuffer = false;
-	} else {
-		hardwareBuffer = true;
-	}
-#endif
 
 	defaultSound = true;
 }
@@ -441,7 +418,6 @@ Loads based on name, possibly doing a MakeDefault if necessary
 void idSoundSample::Load( void ) {
 	defaultSound = false;
 	purged = false;
-	hardwareBuffer = false;
 
 	timestamp = GetNewTimeStamp();
 
@@ -492,9 +468,8 @@ void idSoundSample::Load( void ) {
 	// optionally convert it to 22kHz to save memory
 	CheckForDownSample();
 
-#ifdef D3_SOUND_SOFTWARE_MIXER
 	// The software mixer plays everything through idSampleDecoder. Short OGGs
-	// (below s_decompressionLimit seconds, as with the OpenAL backend) are
+	// (below s_decompressionLimit seconds) are
 	// decoded once here, back to 16 bit PCM at their own rate, so the mixer does
 	// not run a Vorbis decoder per playing voice; longer ones (music, speech)
 	// stream from memory as before.
@@ -526,87 +501,6 @@ void idSoundSample::Load( void ) {
 		objectMemSize = objectSize * sizeof( short );
 		objectInfo.wFormatTag = WAVE_FORMAT_TAG_PCM;
 	}
-#else
-	// create hardware audio buffers
-	// PCM loads directly
-	if ( objectInfo.wFormatTag == WAVE_FORMAT_TAG_PCM ) {
-		alGetError();
-		alGenBuffers( 1, &openalBuffer );
-		if ( alGetError() != AL_NO_ERROR )
-			common->Error( "idSoundCache: error generating OpenAL hardware buffer" );
-		if ( alIsBuffer( openalBuffer ) ) {
-			alGetError();
-			alBufferData( openalBuffer, objectInfo.nChannels==1?AL_FORMAT_MONO16:AL_FORMAT_STEREO16, nonCacheData, objectMemSize, objectInfo.nSamplesPerSec );
-			if ( alGetError() != AL_NO_ERROR ) {
-				common->Warning( "idSoundCache: error loading data into OpenAL hardware buffer" );
-				hardwareBuffer = false;
-			} else {
-				hardwareBuffer = true;
-			}
-		}
-	}
-
-	{
-		// OGG decompressed at load time (when smaller than s_decompressionLimit seconds, 6 seconds by default)
-		if ( objectInfo.wFormatTag == WAVE_FORMAT_TAG_OGG ) {
-			if ( ( objectSize < ( ( int ) objectInfo.nSamplesPerSec * idSoundSystemLocal::s_decompressionLimit.GetInteger() ) ) ) {
-				alGetError();
-				alGenBuffers( 1, &openalBuffer );
-				if ( alGetError() != AL_NO_ERROR )
-					common->Error( "idSoundCache: error generating OpenAL hardware buffer" );
-				if ( alIsBuffer( openalBuffer ) ) {
-					idSampleDecoder *decoder = idSampleDecoder::Alloc();
-					float *destData = (float *)soundCacheAllocator.Alloc( ( LengthIn44kHzSamples() + 1 ) * sizeof( float ) );
-
-					// Decoder *always* outputs 44 kHz data
-					decoder->Decode( this, 0, LengthIn44kHzSamples(), destData );
-
-					// Downsample back to original frequency (save memory)
-					if ( objectInfo.nSamplesPerSec == 11025 ) {
-						for ( int i = 0; i < objectSize; i++ ) {
-							if ( destData[i*4] < -32768.0f )
-								((short *)destData)[i] = -32768;
-							else if ( destData[i*4] > 32767.0f )
-								((short *)destData)[i] = 32767;
-							else
-								((short *)destData)[i] = idMath::FtoiFast( destData[i*4] );
-						}
-					} else if ( objectInfo.nSamplesPerSec == 22050 ) {
-						for ( int i = 0; i < objectSize; i++ ) {
-							if ( destData[i*2] < -32768.0f )
-								((short *)destData)[i] = -32768;
-							else if ( destData[i*2] > 32767.0f )
-								((short *)destData)[i] = 32767;
-							else
-								((short *)destData)[i] = idMath::FtoiFast( destData[i*2] );
-						}
-					} else {
-						for ( int i = 0; i < objectSize; i++ ) {
-							if ( destData[i] < -32768.0f )
-								((short *)destData)[i] = -32768;
-							else if ( destData[i] > 32767.0f )
-								((short *)destData)[i] = 32767;
-							else
-								((short *)destData)[i] = idMath::FtoiFast( destData[i] );
-						}
-					}
-
-					alGetError();
-					alBufferData( openalBuffer, objectInfo.nChannels==1?AL_FORMAT_MONO16:AL_FORMAT_STEREO16, destData, objectSize * sizeof( short ), objectInfo.nSamplesPerSec );
-					if ( alGetError() != AL_NO_ERROR ) {
-						common->Warning( "idSoundCache: error loading data into OpenAL hardware buffer" );
-						hardwareBuffer = false;
-					} else {
-						hardwareBuffer = true;
-					}
-
-					soundCacheAllocator.Free( (byte *)destData );
-					idSampleDecoder::Free( decoder );
-				}
-			}
-		}
-	}
-#endif // D3_SOUND_SOFTWARE_MIXER
 
 	fh.Close();
 }
@@ -618,17 +512,6 @@ idSoundSample::PurgeSoundSample
 */
 void idSoundSample::PurgeSoundSample() {
 	purged = true;
-
-#ifndef D3_SOUND_SOFTWARE_MIXER
-	alGetError();
-	alDeleteBuffers( 1, &openalBuffer );
-	if ( alGetError() != AL_NO_ERROR ) {
-		common->Warning( "idSoundCache: error unloading data from OpenAL hardware buffer" );
-	}
-
-	openalBuffer = 0;
-#endif
-	hardwareBuffer = false;
 
 	if ( amplitudeData ) {
 		soundCacheAllocator.Free( amplitudeData );

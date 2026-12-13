@@ -19,8 +19,8 @@ any later version. See COPYING.txt.
 ===============================================================================
 
 	idReverb - an algorithmic reverb that behaves like OpenAL Soft's EAX reverb
-	(AL_EFFECT_EAXREVERB), written for the software mixer that will replace
-	OpenAL. It is a standalone DSP module: mono in, stereo out, no OpenAL.
+	(AL_EFFECT_EAXREVERB), written for the software mixer that replaced
+	OpenAL. It is a standalone DSP module: mono in, stereo out.
 
 	Structure (per "pipeline", see below), all with four parallel lines:
 
