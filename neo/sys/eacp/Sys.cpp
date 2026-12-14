@@ -10,9 +10,10 @@ NSBundle and NSPasteboard, UIPasteboard, /proc and xdg-open, SHGetFolderPath,
 OpenClipboard, LoadLibrary and ShellExecute, dlopen and fork) and is written
 once here against eacp, which has all of them.
 
-What is left per platform is what eacp has no word for: the precise clock,
-the crash handlers, the terminal, the sockets, the registry, the machine's
-memory size (sys/posix/, sys/win32/, sys/web/, sys/eacp/Platform-Apple.mm).
+The sockets are shared the same way, in sys/eacp/Net.cpp. What is left per
+platform is what eacp has no word for: the precise clock, the crash
+handlers, the terminal, the registry, the machine's memory size
+(sys/posix/, sys/win32/, sys/web/, sys/eacp/Platform-Apple.mm).
 
 ===========================================================================
 */

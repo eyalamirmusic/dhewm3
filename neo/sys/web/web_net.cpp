@@ -4,9 +4,9 @@
 dhewm 3 on eacp - the network layer of the web build, which has none.
 
 A wasm program in a page opens no socket of its own: there is no UDP in a
-browser, and no listening. So this is sys/posix/posix_net.cpp's interface with
-nothing behind it - every port fails to open, every packet is lost, every TCP
-connection is refused - which is what the engine already copes with on a
+browser, and no listening. So this is sys/eacp/Net.cpp's interface with
+nothing behind it - every port fails to open, every packet is lost - which is
+what the engine already copes with on a
 machine without a network: single player runs, the multiplayer menus find no
 servers. Addresses still parse and print, since the console and the session
 code handle them whether or not anything is sent.
@@ -135,7 +135,7 @@ void Sys_ShutdownNetworking( void ) {
 */
 
 idPort::idPort() {
-	netSocket = 0;
+	netSocket = NULL;
 	packetsRead = bytesRead = packetsWritten = bytesWritten = 0;
 	memset( &bound_to, 0, sizeof( bound_to ) );
 }
@@ -145,7 +145,7 @@ idPort::~idPort() {
 }
 
 void idPort::Close() {
-	netSocket = 0;
+	netSocket = NULL;
 	memset( &bound_to, 0, sizeof( bound_to ) );
 }
 
@@ -167,41 +167,4 @@ bool idPort::GetPacketBlocking( netadr_t &from, void *data, int &size, int maxSi
 
 void idPort::SendPacket( const netadr_t to, const void *data, int size ) {
 	(void)to; (void)data; (void)size;
-}
-
-/*
-===============================================================================
-
-	idTCP - a connection that is always refused
-
-===============================================================================
-*/
-
-idTCP::idTCP() {
-	fd = 0;
-	memset( &address, 0, sizeof( address ) );
-}
-
-idTCP::~idTCP() {
-	Close();
-}
-
-bool idTCP::Init( const char *host, short port ) {
-	(void)port;
-	common->Printf( "idTCP::Init: no TCP connections in the browser (%s)\n", host );
-	return false;
-}
-
-void idTCP::Close() {
-	fd = 0;
-}
-
-int idTCP::Read( void *data, int size ) {
-	(void)data; (void)size;
-	return -1;
-}
-
-int idTCP::Write( void *data, int size ) {
-	(void)data; (void)size;
-	return -1;
 }

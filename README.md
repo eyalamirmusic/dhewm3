@@ -20,8 +20,9 @@ OpenGL. Its step-by-step record lives in git history at `git show b2212f9:plan.m
 
 eacp owns the window, the input, the GPU and the main loop on all four, and
 `sys/eacp/Sys.cpp` is the Sys_ layer they share on top of it (paths, directories, game
-libraries, clipboard, URLs, processes, the fatal-error alert); only what eacp has no
-word for (the clock, crash handlers, the terminal, sockets) differs per platform. CI ([.github/workflows/pages.yml](.github/workflows/pages.yml))
+libraries, clipboard, URLs, processes, the fatal-error alert), with `sys/eacp/Net.cpp`
+the UDP networking on eacp's sockets; only what eacp has no word for (the clock, crash
+handlers, the terminal) differs per platform. CI ([.github/workflows/pages.yml](.github/workflows/pages.yml))
 builds only the web version and publishes it to GitHub Pages; the native builds are not
 built by CI. Any other platform is rejected at configure time.
 

@@ -347,10 +347,16 @@ typedef struct {
 
 #define	PORT_ANY			-1
 
+// The socket behind an idPort, and its net_forceLatency queues
+// (sys/eacp/Net.cpp; the web has none).
+struct idPortSocket;
+
 class idPort {
 public:
 				idPort();				// this just zeros netSocket and port
 	virtual		~idPort();
+				idPort( const idPort & ) = delete;
+	idPort &	operator=( const idPort & ) = delete;
 
 	// if the InitForPort fails, the idPort.port field will remain 0
 	bool		InitForPort( int portNumber );
@@ -370,28 +376,7 @@ public:
 
 private:
 	netadr_t	bound_to;		// interface and port
-	int			netSocket;		// OS specific socket
-};
-
-class idTCP {
-public:
-				idTCP();
-	virtual		~idTCP();
-
-	// if host is host:port, the value of port is ignored
-	bool		Init( const char *host, short port );
-	void		Close();
-
-	// returns -1 on failure (and closes socket)
-	// those are non blocking, can be used for polling
-	// there is no buffering, you are not guaranteed to Read or Write everything in a single call
-	// (specially on win32, see recv and send documentation)
-	int			Read( void *data, int size );
-	int			Write( void *data, int size );
-
-private:
-	netadr_t	address;		// remote address
-	int			fd;				// OS specific socket
+	idPortSocket *netSocket;	// NULL while closed
 };
 
 				// parses the port number

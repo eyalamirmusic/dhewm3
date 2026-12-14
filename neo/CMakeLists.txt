@@ -822,15 +822,20 @@ set(src_sys
 	sys/sys_public.h
 )
 
+# The network layer, on eacp's UDP sockets, for every host that has sockets;
+# a page opens none of its own (below).
+if(NOT D3_WEB)
+	list(APPEND src_sys sys/eacp/Net.cpp)
+endif()
+
 # And what is per-host under it: what eacp has no word for - the clock, the
-# crash handlers, the console, the memory size - and the sockets.
+# crash handlers, the console, the memory size.
 if(D3_IOS)
 	list(APPEND src_sys
 		sys/eacp/Platform-Apple.mm
 		sys/ios/IOSHost.h
 		sys/ios/Lifecycle.mm
 		sys/ios/TouchOverlay.mm
-		sys/posix/posix_net.cpp
 		sys/posix/posix_main.cpp
 	)
 	# The overlay and the lifecycle keep UIKit objects in globals and ivars,
@@ -840,17 +845,15 @@ if(D3_IOS)
 elseif(APPLE)
 	list(APPEND src_sys
 		sys/eacp/Platform-Apple.mm
-		sys/posix/posix_net.cpp
 		sys/posix/posix_main.cpp
 	)
 elseif(D3_LINUX)
 	list(APPEND src_sys
-		sys/posix/posix_net.cpp
 		sys/posix/posix_main.cpp
 	)
 elseif(D3_WEB)
 	# A page opens no socket of its own, so the network layer is a stub that
-	# reports no network rather than posix_net.cpp.
+	# reports no network rather than sys/eacp/Net.cpp.
 	list(APPEND src_sys
 		sys/web/web_main.cpp
 		sys/web/web_net.cpp
@@ -861,7 +864,6 @@ else()
 		sys/win32/win_local.h
 		sys/win32/win_main.cpp
 		sys/win32/win_shared.cpp
-		sys/win32/win_net.cpp
 	)
 endif()
 
@@ -1017,11 +1019,10 @@ if(CORE)
 		set_property(TARGET dhewm3 APPEND PROPERTY
 			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/GameData.js")
 	else()
-		# What sys/win32/ needs and eacp does not already bring: the sockets and
-		# the adapter table for win_net.cpp, Sys_Init's CoInitialize,
-		# timeBeginPeriod, and the symbol lookup the crash handler walks a stack
-		# with.
-		target_link_libraries(dhewm3 PRIVATE ws2_32 iphlpapi ole32 winmm dbghelp)
+		# What sys/win32/ needs and eacp does not already bring: Sys_Init's
+		# CoInitialize, timeBeginPeriod, and the symbol lookup the crash handler
+		# walks a stack with. (The sockets and the adapter table are eacp's now.)
+		target_link_libraries(dhewm3 PRIVATE ole32 winmm dbghelp)
 	endif()
 
 	if(CURL_FOUND)
