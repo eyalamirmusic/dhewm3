@@ -48,7 +48,13 @@ void Sys_SaveFilesSoon( void ) {
 ==================
 Sys_FadeOutSoundWhileBlocked
 
-The sound reaches the page through miniaudio's ScriptProcessorNode, whose
+For MakeASound's fallback only. Its AudioWorklet backend, the one it picks
+where the browser has AudioWorklets (the page is cross-origin isolated by
+then), runs the callback on the browser's audio thread: a load leaves it
+playing what was mixed ahead and then silence, never a repeated block, and
+it has no ScriptProcessorNode for this to find, so this does nothing then.
+
+The fallback is miniaudio's ScriptProcessorNode, whose
 callback runs on the page's own thread. While a level loads that thread is
 busy, the callback cannot run, and the browser keeps playing the node's last
 block over and over - a buzz for as long as the load takes.

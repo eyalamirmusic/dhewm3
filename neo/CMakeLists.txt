@@ -22,7 +22,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 endif()
 
 # The browser: Emscripten, wasm32, eacp's WebGPU host. The Sys_ layer is
-# sys/posix/ plus sys/web/, with no threads, no sockets and no dynamic libraries.
+# sys/posix/ plus sys/web/, with no threads of the engine's own (the executable
+# is -pthread for the sound's AudioWorklet only), no sockets and no dynamic
+# libraries.
 if(EMSCRIPTEN)
 	set(D3_WEB ON)
 endif()
@@ -961,7 +963,17 @@ if(CORE)
 		# eacp's link options for a page (a growable memory, a runtime that
 		# exits with Apps::quit, the uncaught-exception hook) and its page,
 		# dhewm3.html, beside the .js and the .wasm (eacp's Docs/Web.md).
-		eacp_web_executable(dhewm3 NO_GALLERY DESCRIPTION "Doom 3, in the browser")
+		#
+		# THREADS (-pthread, a shared memory) for the sound: MakeASound then
+		# links its AudioWorklet backend in and picks it at run time, so the
+		# mixed audio is played from the browser's audio thread and keeps
+		# playing while the page's thread is busy, with miniaudio's
+		# ScriptProcessor (on the page's thread) as the fallback. The engine
+		# itself starts no thread (sys/threads.cpp). A shared memory needs a
+		# cross-origin isolated page: COOP/COEP headers from the server, or
+		# from sys/web/isolation.js, the service worker index.html installs on
+		# a host that cannot send them (GitHub Pages).
+		eacp_web_executable(dhewm3 THREADS NO_GALLERY DESCRIPTION "Doom 3, in the browser")
 
 		# After eacp's, so these win where they overlap (its stack is 1 MB).
 		# Doom 3 puts whole vertex arrays on the stack with alloca(), and the
@@ -998,8 +1010,9 @@ if(CORE)
 		# bar, the WebGPU check; eacp's generic dhewm3.html stays behind in the
 		# build tree), touch.js (the on-screen controls index.html loads on
 		# phones and tablets), GameData.js (the choice between the demo and
-		# the player's own Doom 3, made before the engine runs), dhewm3.js and
-		# dhewm3.wasm.
+		# the player's own Doom 3, made before the engine runs), isolation.js
+		# (the service worker that makes the page cross-origin isolated where
+		# the host does not), dhewm3.js and dhewm3.wasm.
 		# .github/workflows/pages.yml deploys that folder.
 		set(web_site_dir "${CMAKE_BINARY_DIR}/site")
 		add_custom_command(TARGET dhewm3 POST_BUILD
@@ -1008,6 +1021,7 @@ if(CORE)
 				"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/index.html"
 				"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/touch.js"
 				"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/GameData.js"
+				"${CMAKE_CURRENT_SOURCE_DIR}/sys/web/isolation.js"
 				"$<TARGET_FILE:dhewm3>"
 				"$<TARGET_FILE_DIR:dhewm3>/$<TARGET_FILE_BASE_NAME:dhewm3>.wasm"
 				"${web_site_dir}"
@@ -1018,6 +1032,8 @@ if(CORE)
 			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/touch.js")
 		set_property(TARGET dhewm3 APPEND PROPERTY
 			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/GameData.js")
+		set_property(TARGET dhewm3 APPEND PROPERTY
+			LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/sys/web/isolation.js")
 	else()
 		# What sys/win32/ needs and eacp does not already bring: Sys_Init's
 		# CoInitialize, timeBeginPeriod, and the symbol lookup the crash handler

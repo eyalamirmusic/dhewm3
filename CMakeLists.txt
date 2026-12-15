@@ -45,6 +45,15 @@ if(EMSCRIPTEN)
 	add_compile_options(-fwasm-exceptions)
 	add_link_options(-fwasm-exceptions)
 
+	# The engine is linked as an eacp THREADS executable (-pthread, a shared
+	# memory; neo/CMakeLists.txt), so that MakeASound can play the sound from
+	# an AudioWorklet, on the browser's audio thread. wasm-ld refuses a
+	# shared-memory link with any object compiled without atomics and bulk
+	# memory, so every object in the tree gets them - eacp and MakeASound
+	# turn them on in their own directories (EACP_WEB_ATOMICS), and this does
+	# the same for dhewm3's own code and the other dependencies.
+	add_compile_options(-matomics -mbulk-memory)
+
 	# Nothing here uses C++20 modules, and the scan for them runs without the
 	# include paths Emscripten's ports (--use-port=emdawnwebgpu) add at compile
 	# time, so it fails on eacp's WebGPU headers. eacp turns it off itself

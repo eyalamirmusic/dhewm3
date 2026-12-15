@@ -230,9 +230,11 @@ Sys_CreateThread
 */
 void Sys_CreateThread(xthread_t function, void *parms, xthreadInfo& info, const char *name) {
 #ifdef __EMSCRIPTEN__
-	// The web build is single-threaded (no -pthread, so it needs no
-	// cross-origin isolation and runs from any static host), and a thread
-	// cannot start there. Each thread the engine starts has a main-thread
+	// The engine is single-threaded on the web. The executable is -pthread,
+	// but only so that MakeASound can play the sound from an AudioWorklet;
+	// its few prestarted workers are not for the engine, a browser's main
+	// thread cannot start another without yielding, and the engine's code
+	// (WebGPU above all) stays on the page's thread. Each thread the engine starts has a main-thread
 	// stand-in instead: the async tic is run from idCommonLocal::Frame, and the
 	// file system's background reads are done inline. The handle stays NULL,
 	// which is what Sys_DestroyThread and the engine's own checks read as

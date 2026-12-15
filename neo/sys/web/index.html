@@ -11,6 +11,11 @@
   a click-to-play overlay in front of it: the click is the user gesture the
   browser wants before it lets the page play audio or lock the pointer.
 
+  The engine is a -pthread build (its sound plays from an AudioWorklet), so
+  the page has to be cross-origin isolated: served with COOP/COEP headers, or
+  made so by the service worker isolation.js, which this page installs and
+  reloads for once where the host sends no such headers.
+
   Before the engine runs, the page decides what it plays (neo/sys/web/GameData.js):
   the free demo, or the player's own Doom 3 - its base/pak000.pk4 - pak008.pk4,
   picked as a folder, as files or by drag and drop, checked, copied into the
@@ -542,6 +547,36 @@
         return;
     }
 
+    // ---- cross-origin isolation: the engine's memory is shared --------------
+    // dhewm3.js is a -pthread build, so that its sound can play from an
+    // AudioWorklet on the browser's audio thread, and its memory is a
+    // SharedArrayBuffer, which the browser gives only to a cross-origin
+    // isolated page (COOP/COEP headers). A server that sends them makes the
+    // page isolated already; elsewhere (GitHub Pages) isolation.js, a service
+    // worker, adds them, which takes effect on the next load: this registers
+    // it and reloads, once per tab (sessionStorage), so a browser where it
+    // does not help cannot loop. Resolves true when the page is isolated; a
+    // reload never resolves.
+    const isolationKey = 'dhewm3IsolationReload';
+    const isolate = async () => {
+        if (window.crossOriginIsolated) {
+            sessionStorage.removeItem(isolationKey);
+            return true;
+        }
+        if (!window.isSecureContext || !('serviceWorker' in navigator) || sessionStorage.getItem(isolationKey))
+            return false;
+        try {
+            await navigator.serviceWorker.register('isolation.js');
+            await navigator.serviceWorker.ready;
+        } catch (error) {
+            console.warn('dhewm3: the isolation service worker could not be registered: ' + error);
+            return false;
+        }
+        sessionStorage.setItem(isolationKey, '1');
+        location.reload();
+        return new Promise(() => {});
+    };
+
     const params = new URLSearchParams(location.search);
     const args = params.getAll('arg');
 
@@ -756,6 +791,15 @@
 
     // ---- the wasm, fetched here so its progress can be shown ----------------
     const load = async () => {
+        if (!await isolate()) {
+            stop('This page could not be made cross-origin isolated',
+                 'dhewm3 plays its sound on a thread of its own, which needs a memory shared between ' +
+                 'threads, and the browser allows that only on a cross-origin isolated page. Serve ' +
+                 'it with the headers Cross-Origin-Opener-Policy: same-origin and ' +
+                 'Cross-Origin-Embedder-Policy: require-corp, or over https (or localhost) in a ' +
+                 'browser window that allows service workers (not a private window in Firefox).');
+            return;
+        }
         show('Loading the engine', '', 0);
         const response = await fetch('dhewm3.wasm');
         if (!response.ok) throw new Error('dhewm3.wasm: HTTP ' + response.status);

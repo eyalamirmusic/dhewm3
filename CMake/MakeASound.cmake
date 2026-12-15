@@ -29,7 +29,9 @@ endif()
 
 include(CPM)
 
-# develop: the output needs SPSCQueue::freeSlots(), which main does not have yet
+# develop: the output needs SPSCQueue::freeSlots(), which main does not have yet,
+# and the web build its AudioWorklet backend (609d466, PR #170), which it links
+# into the THREADS executable dhewm3 is there (neo/CMakeLists.txt)
 set(MAKEASOUND_GIT_TAG "develop" CACHE STRING "The MakeASound branch, tag or commit to build against")
 
 # MakeASound asks for find_package(eacp). With this directory on the module path,
