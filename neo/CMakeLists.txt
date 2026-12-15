@@ -376,14 +376,6 @@ set(src_renderer
 
 always_optimize_sourcefile(renderer/stblib_impls.c)
 
-# eacp's Linux image codec carries stb_image and stb_image_write with external
-# linkage, so on Linux the engine uses those instead of compiling its own (the
-# comment at the top of stblib_impls.c says why that is safe). The web build
-# uses the same codec.
-if(D3_LINUX OR D3_WEB)
-	set_source_files_properties(renderer/stblib_impls.c PROPERTIES COMPILE_DEFINITIONS D3_STB_FROM_EACP)
-endif()
-
 add_globbed_headers(src_renderer "renderer")
 
 set(src_framework
