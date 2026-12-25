@@ -21,8 +21,8 @@ handlers, the terminal, the registry, the machine's memory size
 #include "Platform.h"
 
 #include <eacp/Core/App/Alert.h>
-#include <eacp/Core/App/App.h>
 #include <eacp/Core/App/AppEnvironment.h>
+#include <eacp/Core/App/AppShell.h>
 #include <eacp/Core/App/Clipboard.h>
 #include <eacp/Core/Plugins/DynamicLibrary.h>
 #include <eacp/Core/Process/Process.h>
